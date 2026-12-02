@@ -25,7 +25,7 @@ async function api(path, options = {}) {
     if (token) headers.Authorization = 'Bearer ' + token;
     if (empresaId) headers['X-Empresa-Id'] = empresaId;
     const res = await fetch(API_BASE + path, { ...options, headers });
-    if (res.status === 401) {
+    if (res.status === 401 && !path.startsWith('/login') && !path.startsWith('/config/')) {
       logout();
       throw new Error('Sesión expirada');
     }
