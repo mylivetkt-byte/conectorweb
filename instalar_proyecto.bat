@@ -158,7 +158,7 @@ if defined ODBC_INSTALLER goto RUN_ODBC
 echo      ERROR - No hay instalador ODBC en esta carpeta.
 echo      ERROR - No hay instalador ODBC >> "%LOG%"
 echo      Se espera: WX*ODBC*.exe  o  HFSQL*.exe  o  odbc*.exe
-goto FINISH
+goto STEP6_PM2
 
 :RUN_ODBC
 echo      Instalador: !ODBC_INSTALLER!
@@ -170,23 +170,53 @@ reg query "HKLM\SOFTWARE\ODBC\ODBCINST.INI\WinDev HFSQL" >nul 2>&1
 if %errorlevel% neq 0 goto ODBC_FAIL
 echo      OK - Driver ODBC registrado
 echo      OK - Driver ODBC registrado >> "%LOG%"
-goto FINISH
+goto STEP6_PM2
 
 :ODBC_FAIL
 echo      ERROR - Driver ODBC no se registro correctamente
 echo      ERROR - Driver ODBC no se registro >> "%LOG%"
+goto STEP6_PM2
+
+:: ---------- PASO 6: PM2 y Git (Auto-actualizacion) ----------
+:STEP6_PM2
+echo.
+echo [6/6] Verificando PM2 y Git...
+echo [6/6] Verificando PM2 y Git... >> "%LOG%"
+where pm2 >nul 2>&1
+if %errorlevel% neq 0 (
+    echo      Instalando PM2 globalmente...
+    call npm install -g pm2
+) else (
+    echo      OK - PM2 ya instalado
+)
+
+where git >nul 2>&1
+if %errorlevel% neq 0 (
+    echo      AVISO - Git no encontrado. Instala Git for Windows para recibir actualizaciones automaticas.
+    echo      AVISO - Git no encontrado >> "%LOG%"
+    goto FINISH
+)
+if not exist ".git" (
+    echo      Enlazando repositorio de actualizaciones automaticas...
+    git init
+    git branch -M main
+    git remote add origin https://github.com/mylivetkt-byte/conectorweb.git
+    git fetch origin main
+    git reset --hard origin/main
+) else (
+    echo      OK - Repositorio Git ya configurado
+)
 goto FINISH
 
 :: ---------- FIN ----------
 :FINISH
 echo.
 echo ============================================
-echo   Proceso terminado
+echo   Proceso terminado - Iniciando ConectorWeb
 echo ============================================
 echo.
-echo Si todo fue OK, ejecuta:  npm start
-echo.
-echo Log guardado en: %LOG%
+wscript.exe "%PROJECT_DIR%iniciar_conector.vbs"
+echo ConectorWeb iniciado con PM2. Log guardado en: %LOG%
 echo.
 pause
 exit /b 0

@@ -223,7 +223,8 @@ function logout() {
   localStorage.removeItem('rol');
   localStorage.removeItem('empresaId');
   localStorage.removeItem('empresaNombre');
-  window.location.href = '/';
+  ocultarTodasLasVistas();
+  setAuthUI();
 }
 
 function setAuthUI() {
