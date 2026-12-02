@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Test ConectorWeb</title>
+  <meta charset="UTF-8">
+</head>
+<body>
+  <h1>TEST ConectorWeb</h1>
+  <p>Si ves esta página, el servidor está sirviendo HTML correctamente.</p>
+  <input id="u" placeholder="usuario">
+  <input id="p" type="password" placeholder="contraseña">
+  <button onclick="doLogin()">Ingresar</button>
+  <div id="msg" style="margin-top:10px;font-family:monospace"></div>
+
+  <script>
+    console.log('JS cargado OK');
+    function doLogin() {
+      console.log('Click en Ingresar');
+      const u = document.getElementById('u').value;
+      const p = document.getElementById('p').value;
+      const msg = document.getElementById('msg');
+      msg.innerText = 'Enviando...';
+      fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usuario: u, password: p })
+      }).then(r => r.json()).then(d => {
+        console.log('Respuesta:', d);
+        if (d.token) {
+          localStorage.setItem('token', d.token);
+          msg.innerText = 'LOGIN OK';
+        } else {
+          msg.innerText = 'ERROR: ' + (d.error || 'desconocido');
+        }
+      }).catch(e => {
+        console.log('Error fetch:', e);
+        msg.innerText = 'ERROR DE RED: ' + e.message;
+      });
+    }
+  </script>
+</body>
+</html>

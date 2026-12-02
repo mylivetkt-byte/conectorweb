@@ -1,0 +1,2806 @@
+const API_BASE = '/api';
+let _activeApiRequests = 0;
+
+function setGlobalLoading(show, text = 'Consultando base de datos...') {
+  const bar = document.getElementById('globalLoadingBar');
+  const txt = document.getElementById('globalLoadingText');
+  if (!bar) return;
+  if (txt && text) txt.textContent = text;
+  bar.classList.toggle('hidden', !show);
+}
+
+// ==========================================
+// UTILIDADES GENERALES Y API
+// ==========================================
+async function api(path, options = {}) {
+  const silent = options.silent === true;
+  if (!silent) {
+    _activeApiRequests++;
+    setGlobalLoading(true, options.loadingText || 'Consultando base de datos...');
+  }
+  try {
+    const token = localStorage.getItem('token') || '';
+    const empresaId = localStorage.getItem('empresaId') || '';
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    if (empresaId) headers['X-Empresa-Id'] = empresaId;
+    const res = await fetch(API_BASE + path, { ...options, headers });
+    if (res.status === 401) {
+      logout();
+      throw new Error('Sesión expirada');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+    return data;
+  } finally {
+    if (!silent) {
+      _activeApiRequests = Math.max(0, _activeApiRequests - 1);
+      if (_activeApiRequests === 0) setGlobalLoading(false);
+    }
+  }
+}
+
+function showMsg(text, type = 'error') {
+  const area = document.getElementById('msgArea');
+  if (!area) return;
+  const cls = type === 'ok' || type === 'success' ? 'ok' : 'error';
+  area.innerHTML = `<div class="msg ${cls}">${escHtml(text)}</div>`;
+  setTimeout(() => {
+    if (area.innerHTML.includes(text)) area.innerHTML = '';
+  }, 5000);
+}
+
+function escHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const fmtMoneda = (n) => {
+  const val = Number(n);
+  if (isNaN(val)) return '$ 0';
+  return '$ ' + val.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+};
+
+const fmtNum = (n, dec = 2) => {
+  const val = Number(n);
+  if (isNaN(val)) return '0';
+  return val.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: dec });
+};
+
+function fmtFechaISO(d) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function hoyISO() {
+  return fmtFechaISO(new Date());
+}
+
+// ==========================================
+// AUTENTICACIÓN Y NAVEGACIÓN
+// ==========================================
+let vistaActual = 'inicio';
+let historialVistas = [];
+
+const MAPA_VISTAS = {
+  inicio: 'inicioCard',
+  dashboard: 'dashboardCard',
+  utilidades: 'utilidadesCard',
+  articulos: 'articulosCard',
+  cambioPrecio: 'cambioPrecioCard',
+  formaPago: 'formaPagoCard',
+  ventasUbicacion: 'ventasUbicacionCard',
+  reporteIva: 'reporteIvaCard',
+  gastos: 'gastosCard',
+  notasInventario: 'notasInventarioCard',
+  cierre: 'cierreCard',
+  tablas: 'appCard',
+  config: 'configCard',
+  cartera: 'carteraCard',
+  facturas: 'facturasCard',
+  comprasProveedor: 'comprasProveedorCard',
+  auditoria: 'auditoriaCard'
+};
+
+const MAPA_NAV = {
+  inicio: 'navItemInicio',
+  dashboard: 'navItemDashboard',
+  utilidades: 'navItemUtilidades',
+  articulos: 'navItemArticulos',
+  cambioPrecio: 'navItemCambioPrecio',
+  formaPago: 'navItemFormaPago',
+  ventasUbicacion: 'navItemVentasUbicacion',
+  reporteIva: 'navItemReporteIva',
+  gastos: 'navItemGastos',
+  notasInventario: 'navItemNotasInventario',
+  cierre: 'navItemCierre',
+  tablas: 'navItemTablas',
+  config: 'navItemConfig',
+  cartera: 'navItemCartera',
+  facturas: 'navItemFacturas',
+  comprasProveedor: 'navItemComprasProveedor',
+  auditoria: 'navItemAuditoria'
+};
+
+function togglePasswordVisibility() {
+  const pwd = document.getElementById('loginPassword');
+  const icon = document.getElementById('eyeIcon');
+  if (!pwd) return;
+  if (pwd.type === 'password') {
+    pwd.type = 'text';
+    if (icon) icon.innerHTML = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>';
+  } else {
+    pwd.type = 'password';
+    if (icon) icon.innerHTML = '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+  }
+}
+
+function toggleSidebar(forceState) {
+  const sidebar = document.getElementById('appSidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  if (!sidebar) return;
+  const isMobile = window.innerWidth <= 768;
+  if (isMobile) {
+    const open = forceState !== undefined ? forceState : !sidebar.classList.contains('mobile-open');
+    sidebar.classList.toggle('mobile-open', open);
+    if (backdrop) backdrop.classList.toggle('active', open);
+  } else {
+    const collapsed = forceState !== undefined ? !forceState : !sidebar.classList.contains('collapsed');
+    sidebar.classList.toggle('collapsed', collapsed);
+  }
+}
+
+function ocultarTodasLasVistas() {
+  Object.values(MAPA_VISTAS).forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  });
+}
+
+function actualizarSidebarActivo(vista) {
+  document.querySelectorAll('.nav-item').forEach((el) => el.classList.remove('active'));
+  const navId = MAPA_NAV[vista];
+  if (navId) {
+    const el = document.getElementById(navId);
+    if (el) el.classList.add('active');
+  }
+}
+
+function cambiarVista(vista, addToHistory = true) {
+  if (addToHistory && vistaActual && vistaActual !== vista) {
+    historialVistas.push(vistaActual);
+  }
+  vistaActual = vista;
+  ocultarTodasLasVistas();
+  const cardId = MAPA_VISTAS[vista];
+  if (cardId) {
+    const el = document.getElementById(cardId);
+    if (el) el.classList.remove('hidden');
+  }
+  actualizarSidebarActivo(vista);
+  if (window.innerWidth <= 768) toggleSidebar(false);
+}
+
+function volverAtras() {
+  if (historialVistas.length > 0) {
+    const prev = historialVistas.pop();
+    irAVista(prev, false);
+  } else {
+    mostrarInicio(false);
+  }
+}
+
+function irAVista(vista, addToHistory = false) {
+  switch (vista) {
+    case 'inicio': mostrarInicio(addToHistory); break;
+    case 'dashboard': mostrarDashboard(addToHistory); break;
+    case 'utilidades': mostrarUtilidades(addToHistory); break;
+    case 'articulos': mostrarArticulos(addToHistory); break;
+    case 'cambioPrecio': mostrarCambioPrecio(addToHistory); break;
+    case 'formaPago': mostrarFormaPago(addToHistory); break;
+    case 'ventasUbicacion': mostrarVentasUbicacion(addToHistory); break;
+    case 'reporteIva': mostrarReporteIva(addToHistory); break;
+    case 'gastos': mostrarGastos(addToHistory); break;
+    case 'notasInventario': mostrarNotasInventario(addToHistory); break;
+    case 'cierre': mostrarCierre(addToHistory); break;
+    case 'tablas': mostrarTablas(addToHistory); break;
+    case 'config': mostrarConfig(addToHistory); break;
+    case 'cartera': mostrarCartera(addToHistory); break;
+    case 'facturas': mostrarFacturas(addToHistory); break;
+    case 'comprasProveedor': mostrarComprasProveedor(addToHistory); break;
+    case 'auditoria': mostrarAuditoria(addToHistory); break;
+    default: mostrarInicio(addToHistory);
+  }
+}
+
+function logout() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('usuario');
+  localStorage.removeItem('rol');
+  localStorage.removeItem('empresaId');
+  localStorage.removeItem('empresaNombre');
+  window.location.href = '/';
+}
+
+function setAuthUI() {
+  const token = localStorage.getItem('token');
+  const loginCard = document.getElementById('loginCard');
+  const sidebar = document.getElementById('appSidebar');
+  const topbar = document.getElementById('appTopbar');
+  const mainWrapper = document.querySelector('.main-wrapper');
+  const userNameEl = document.getElementById('topbarUsername');
+  const empNameEl = document.getElementById('topbarEmpresaNombre');
+  if (token) {
+    if (loginCard) loginCard.classList.add('hidden');
+    if (sidebar) sidebar.classList.remove('hidden');
+    if (topbar) topbar.classList.remove('hidden');
+    if (mainWrapper) mainWrapper.classList.remove('no-auth');
+    if (userNameEl) userNameEl.textContent = localStorage.getItem('usuario') || 'Usuario';
+    if (empNameEl) empNameEl.textContent = localStorage.getItem('empresaNombre') || 'Empresa';
+  } else {
+    if (loginCard) loginCard.classList.remove('hidden');
+    if (sidebar) sidebar.classList.add('hidden');
+    if (topbar) topbar.classList.add('hidden');
+    if (mainWrapper) mainWrapper.classList.add('no-auth');
+  }
+}
+
+let empresasListaCache = [];
+
+async function cargarListaEmpresasLogin() {
+  const sel = document.getElementById('loginEmpresa');
+  if (!sel) return;
+  try {
+    const res = await api('/config/empresas', { silent: true });
+    empresasListaCache = res.empresas || [];
+    if (empresasListaCache.length === 0) {
+      sel.innerHTML = '<option value="default">Sede Principal (Default)</option>';
+      return;
+    }
+    sel.innerHTML = empresasListaCache.map((e, idx) => 
+      `<option value="${escHtml(e.id)}" ${idx === 0 ? 'selected' : ''}>${escHtml(e.nombre)}</option>`
+    ).join('');
+  } catch (err) {
+    sel.innerHTML = '<option value="default">Sede Principal</option>';
+  }
+}
+
+async function login() {
+  const btn = document.getElementById('btnLoginSubmit');
+  const btnText = document.getElementById('btnLoginText');
+  const usuario = document.getElementById('loginUsuario').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const selEmpresa = document.getElementById('loginEmpresa');
+  const empresaId = selEmpresa ? selEmpresa.value : 'default';
+  const empresaNombre = selEmpresa && selEmpresa.selectedOptions[0] ? selEmpresa.selectedOptions[0].textContent : 'Sede Principal';
+
+  if (!usuario || !password) {
+    showMsg('Usuario y contraseña son requeridos', 'error');
+    return;
+  }
+  btn.disabled = true;
+  btnText.textContent = 'Autenticando...';
+  try {
+    const res = await api('/login', {
+      method: 'POST',
+      body: JSON.stringify({ usuario, password, empresaId })
+    });
+    localStorage.setItem('token', res.token);
+    localStorage.setItem('usuario', usuario);
+    localStorage.setItem('rol', res.rol || 'user');
+    localStorage.setItem('empresaId', empresaId);
+    localStorage.setItem('empresaNombre', empresaNombre);
+
+    // Si la empresa tiene una URL/Túnel propio y es diferente al origen actual, redirigir
+    if (res.redirectUrl && res.redirectUrl.trim()) {
+      let target = res.redirectUrl.trim().replace(/\/+$/, '');
+      const currentOrigin = window.location.origin.replace(/\/+$/, '');
+      if (target !== currentOrigin && !target.includes(window.location.host)) {
+        showMsg('Conectando a ' + empresaNombre + '...', 'ok');
+        // Redirige pasando el token de autenticación para sesión inmediata
+        const dest = `${target}/?auth_token=${encodeURIComponent(res.token)}&usr=${encodeURIComponent(usuario)}&emp=${encodeURIComponent(empresaId)}&emp_nom=${encodeURIComponent(empresaNombre)}`;
+        window.location.href = dest;
+        return;
+      }
+    }
+
+    showMsg('Inicio de sesión exitoso', 'ok');
+    aplicarDarkMode(localStorage.getItem('temaOscuro') === '1');
+  setAuthUI();
+    mostrarInicio(false);
+  } catch (err) {
+    showMsg(err.message || 'Error al iniciar sesión', 'error');
+  } finally {
+    btn.disabled = false;
+    btnText.textContent = 'Ingresar al Sistema';
+  }
+}
+
+function mostrarInicio(addToHistory = true) {
+  if (!localStorage.getItem('token')) {
+    aplicarDarkMode(localStorage.getItem('temaOscuro') === '1');
+  setAuthUI();
+    return;
+  }
+  cambiarVista('inicio', addToHistory);
+}
+
+// ==========================================
+// CONFIGURACIÓN Y ESTADO DB
+// ==========================================
+async function verificarEstadoDbLogin() {
+  try {
+    const res = await api('/config/status');
+    const statusEl = document.getElementById('loginDbStatusText');
+    const dotEl = document.getElementById('loginDbStatusDot');
+    if (statusEl) statusEl.textContent = res.connected ? 'HFSQL Conectado' : 'HFSQL Desconectado';
+    if (dotEl) dotEl.className = 'status-dot ' + (res.connected ? 'online' : 'offline');
+  } catch (err) {
+    const statusEl = document.getElementById('loginDbStatusText');
+    if (statusEl) statusEl.textContent = 'Error al verificar';
+  }
+}
+
+let adminClaveSesion = '';
+
+async function mostrarConfig(addToHistory = true) {
+  const clave = prompt('🔒 Ingrese la clave de administrador para configurar:');
+  if (!clave) return;
+  try {
+    await api('/config/verificar-clave', {
+      method: 'POST',
+      body: JSON.stringify({ password: clave.trim() })
+    });
+    adminClaveSesion = clave.trim();
+  } catch (err) {
+    showMsg('Acceso denegado: ' + (err.message || 'Contraseña incorrecta'));
+    return;
+  }
+
+  cambiarVista('config', addToHistory);
+  try {
+    const cfg = await api('/config');
+    const odbc = document.getElementById('configOdbc');
+    const jwt = document.getElementById('configJwtExpires');
+    const port = document.getElementById('configPort');
+    if (odbc) odbc.value = cfg.ODBC_CONNECTION_STRING || '';
+    if (jwt) jwt.value = cfg.JWT_EXPIRES || '8h';
+    if (port) port.value = cfg.PORT || '3000';
+    await cargarEmpresasConfig();
+  } catch (err) {
+    showMsg('No se pudo cargar la configuración: ' + err.message);
+  }
+}
+
+function _renderEmpresaCardInner(e = {}) {
+  return `
+    <td colspan="5" style="padding:10px 8px;border-bottom:2px solid #cbd5e1">
+      <div class="emp-card-grid-top">
+        <div>
+          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">ID SEDE</label>
+          <input type="text" class="cfg-emp-id" value="${escHtml(e.id || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:12px;font-weight:700;color:#1e293b" />
+        </div>
+        <div>
+          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">NOMBRE COMERCIAL</label>
+          <input type="text" class="cfg-emp-nom" value="${escHtml(e.nombre || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:13px" />
+        </div>
+        <div>
+          <label style="font-size:10px;color:#2563eb;font-weight:600;display:block;margin-bottom:2px">🌐 URL REMOTA / TÚNEL (opcional)</label>
+          <input type="text" class="cfg-emp-url" value="${escHtml(e.url || '')}" style="width:100%;padding:5px 7px;border:1px solid #93c5fd;border-radius:5px;font-size:12px;color:#1d4ed8" placeholder="${escHtml(e.urlPlaceholder || 'https://norte.midominio.com')}" />
+        </div>
+        <div style="padding-top:18px">
+          <button type="button" class="btn btn-danger btn-sm" onclick="this.closest('tr').remove()" title="Eliminar empresa">✕</button>
+        </div>
+      </div>
+      <div class="emp-card-grid-bot">
+        <div>
+          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">BASE DE DATOS</label>
+          <input type="text" class="cfg-emp-db" value="${escHtml(e.database || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:12px" placeholder="${escHtml(e.dbPlaceholder || 'Ej: ELECTRONICA')}" />
+        </div>
+        <div>
+          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">CADENA ODBC PROPIA (dejar vacío para usar la del .env)</label>
+          <input type="text" class="cfg-emp-odbc" value="${escHtml(e.odbc || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" placeholder="DRIVER={HFSQL};Server Name=...;Server Port=4900;Database=...;UID=admin;PWD=..." />
+        </div>
+      </div>
+    </td>`;
+}
+
+async function cargarEmpresasConfig() {
+  const tb = document.getElementById('configEmpresasBody');
+  const selEmpCfg = document.getElementById('configEmpresaSelector');
+  try {
+    const res = await api('/config/empresas', { silent: true });
+    const list = res.empresas || [];
+    
+    // Actualizar el selector de empresa en el formulario de arriba
+    if (selEmpCfg) {
+      const valAnt = selEmpCfg.value;
+      selEmpCfg.innerHTML = '<option value="global">Global (.env predeterminado)</option>' +
+        list.map(e => `<option value="${escHtml(e.id)}">${escHtml(e.nombre)}</option>`).join('');
+      if (valAnt && [...selEmpCfg.options].some(o => o.value === valAnt)) {
+        selEmpCfg.value = valAnt;
+      }
+    }
+
+    if (!tb) return;
+    tb.innerHTML = list.map((e, i) => `
+      <tr class="emp-card-row" style="background:${i%2===0?'#f8fafc':'#fff'}">
+        ${_renderEmpresaCardInner(e)}
+      </tr>
+    `).join('');
+  } catch (_) {}
+}
+
+function agregarFilaEmpresaConfig() {
+  const tb = document.getElementById('configEmpresasBody');
+  if (!tb) return;
+  const tr = document.createElement('tr');
+  tr.className = 'emp-card-row';
+  const idx = tb.querySelectorAll('.emp-card-row').length + 1;
+  const newId = 'sede' + idx;
+  tr.style.background = idx%2===0 ? '#f8fafc' : '#fff';
+  tr.innerHTML = _renderEmpresaCardInner({
+    id: newId,
+    nombre: 'Nueva Sede',
+    urlPlaceholder: 'https://sede.midominio.com',
+    dbPlaceholder: 'Ej: BD_NUEVA'
+  });
+  tb.appendChild(tr);
+}
+
+async function guardarEmpresasConfig() {
+  const tb = document.getElementById('configEmpresasBody');
+  const msgEl = document.getElementById('configEmpresasMsg');
+  if (!tb) return;
+  const filas = tb.querySelectorAll('tr');
+  const empresas = [];
+  filas.forEach((tr) => {
+    const id = tr.querySelector('.cfg-emp-id')?.value.trim();
+    const nombre = tr.querySelector('.cfg-emp-nom')?.value.trim();
+    const db = tr.querySelector('.cfg-emp-db')?.value.trim();
+    const odbcVal = tr.querySelector('.cfg-emp-odbc')?.value.trim();
+    const urlVal = tr.querySelector('.cfg-emp-url')?.value.trim();
+    if (id && nombre) {
+      empresas.push({ id, nombre, database: db, odbc: odbcVal, url: urlVal, activo: true });
+    }
+  });
+
+  try {
+    await api('/config/empresas', {
+      method: 'POST',
+      body: JSON.stringify({ password: adminClaveSesion, empresas })
+    });
+    if (msgEl) msgEl.innerHTML = '<span style="color:#059669;font-weight:700">✓ Guardado</span>';
+    showMsg('Lista de empresas guardada correctamente', 'ok');
+    cargarListaEmpresasLogin();
+  } catch (err) {
+    if (msgEl) msgEl.innerHTML = `<span style="color:#dc2626">${escHtml(err.message)}</span>`;
+    showMsg('Error guardando empresas: ' + err.message);
+  }
+}
+
+async function alCambiarEmpresaEnConfig() {
+  const sel = document.getElementById('configEmpresaSelector');
+  const empId = sel ? sel.value : 'global';
+  try {
+    const q = empId !== 'global' ? `?empresaId=${encodeURIComponent(empId)}` : '';
+    const cfg = await api('/config' + q);
+    const odbc = document.getElementById('configOdbc');
+    if (odbc) odbc.value = cfg.ODBC_CONNECTION_STRING || '';
+  } catch (err) {
+    showMsg('Error cargando ODBC de empresa: ' + err.message);
+  }
+}
+
+async function guardarConfig() {
+  const msgEl = document.getElementById('configMsg');
+  const sel = document.getElementById('configEmpresaSelector');
+  const empresaId = sel ? sel.value : 'global';
+  try {
+    const body = {
+      empresaId: empresaId !== 'global' ? empresaId : undefined,
+      ODBC_CONNECTION_STRING: document.getElementById('configOdbc').value.trim(),
+      JWT_EXPIRES: document.getElementById('configJwtExpires').value.trim(),
+      PORT: document.getElementById('configPort').value.trim()
+    };
+    const res = await api('/config', { method: 'POST', body: JSON.stringify(body) });
+    if (msgEl) msgEl.innerHTML = `<div class="msg ok">${escHtml(res.message || 'Configuración guardada')}</div>`;
+    showMsg('Configuración guardada correctamente', 'ok');
+    verificarEstadoDbLogin();
+    await cargarEmpresasConfig();
+  } catch (err) {
+    if (msgEl) msgEl.innerHTML = `<div class="msg error">${escHtml(err.message)}</div>`;
+    showMsg('Error guardando configuración: ' + err.message);
+  }
+}
+
+async function reintentarConexion() {
+  const msgEl = document.getElementById('configMsg');
+  try {
+    const res = await api('/config/status');
+    if (res.connected) {
+      if (msgEl) msgEl.innerHTML = '<div class="msg ok">Conexión HFSQL activa</div>';
+      showMsg('Conexión HFSQL OK', 'ok');
+    } else {
+      if (msgEl) msgEl.innerHTML = `<div class="msg error">Desconectado: ${escHtml(res.error || '')}</div>`;
+    }
+    verificarEstadoDbLogin();
+  } catch (err) {
+    showMsg('Error probando conexión: ' + err.message);
+  }
+}
+
+// ==========================================
+// 1. DASHBOARD GERENCIAL EN VIVO
+// ==========================================
+function mostrarDashboard(addToHistory = true) {
+  cambiarVista('dashboard', addToHistory);
+  cargarDashboard();
+}
+
+function setDashFecha(tipo) {
+  const inp = document.getElementById('dashFecha');
+  if (!inp) return;
+  const d = new Date();
+  if (tipo === 'ayer') d.setDate(d.getDate() - 1);
+  inp.value = fmtFechaISO(d);
+  cargarDashboard();
+}
+
+async function cargarDashboard() {
+  const fechaInp = document.getElementById('dashFecha');
+  const fecha = fechaInp ? fechaInp.value : '';
+  const subEl = document.getElementById('dashSubtitulo');
+  if (subEl) subEl.textContent = '⏳ Cargando resumen del día...';
+  try {
+    const q = fecha ? `?fecha=${encodeURIComponent(fecha)}` : '';
+    const data = await api('/dashboard/resumen' + q, { loadingText: 'Cargando Dashboard...' });
+    if (fechaInp && !fechaInp.value && data.fecha) fechaInp.value = data.fecha;
+
+    const r = data.resumen || {};
+    if (subEl) {
+      subEl.textContent = (r.totalFacturas || 0) === 0
+        ? `ℹ️ No se encontraron ventas registradas para el ${data.fecha}.`
+        : `Mostrando datos del ${data.fecha} (comparado vs ${data.fechaAyer})`;
+    }
+    document.getElementById('dashKpiVentas').textContent = fmtMoneda(r.totalVentas);
+    const pct = Number(r.porcentajeAyer || 0);
+    const signo = pct > 0 ? '▲ +' : (pct < 0 ? '▼ ' : '');
+    document.getElementById('dashKpiComparativa').textContent = `${signo}${pct}% vs ayer (${fmtMoneda(r.diferenciaAyer)})`;
+    document.getElementById('dashKpiFacturas').textContent = r.totalFacturas || 0;
+    document.getElementById('dashKpiItems').textContent = `${fmtNum(r.totalItemsVendidos, 1)} unidades vendidas`;
+    document.getElementById('dashKpiTicket').textContent = fmtMoneda(r.ticketPromedio);
+    document.getElementById('dashKpiClientes').textContent = r.totalClientes || 0;
+    document.getElementById('dashKpiAyer').textContent = `Ayer: ${fmtMoneda(r.totalVentasAyer)}`;
+
+    // Medios de pago
+    const mpDiv = document.getElementById('dashMediosPago');
+    if (mpDiv) {
+      const medios = data.mediosPago || [];
+      if (medios.length === 0) {
+        mpDiv.innerHTML = '<div style="color:#64748b;font-size:13px">Sin ventas registradas en esta fecha.</div>';
+      } else {
+        mpDiv.innerHTML = medios.map((m) => `
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
+              <strong>${escHtml(m.medio)} (${m.facturas})</strong>
+              <span>${fmtMoneda(m.total)} (${m.porcentaje}%)</span>
+            </div>
+            <div style="background:#e2e8f0;height:8px;border-radius:999px;overflow:hidden">
+              <div style="background:#0f62fe;height:100%;width:${Math.min(100, m.porcentaje)}%"></div>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    // Ventas por hora
+    const vhDiv = document.getElementById('dashVentasHora');
+    if (vhDiv) {
+      const horas = data.ventasPorHora || [];
+      const maxH = Math.max(1, ...horas.map((h) => h.total));
+      vhDiv.innerHTML = horas.map((h) => {
+        const w = Math.round((h.total / maxH) * 100);
+        return `
+          <div style="display:grid;grid-template-columns:52px 1fr 110px;align-items:center;gap:8px;font-size:12px">
+            <span style="color:#475569;font-weight:600">${escHtml(h.hora)}</span>
+            <div style="background:#f1f5f9;height:12px;border-radius:4px;overflow:hidden">
+              <div style="background:#10b981;height:100%;width:${w}%"></div>
+            </div>
+            <span style="text-align:right;font-weight:600">${fmtMoneda(h.total)}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Top 10 productos
+    const tb = document.getElementById('dashTopProductosBody');
+    if (tb) {
+      const prods = data.topProductos || [];
+      if (prods.length === 0) {
+        tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:16px;color:#64748b">No hay productos vendidos en esta fecha.</td></tr>';
+      } else {
+        tb.innerHTML = prods.map((p) => `
+          <tr style="border-bottom:1px solid #e2e8f0">
+            <td style="padding:8px 10px;text-align:center;font-weight:700">${p.puesto}</td>
+            <td style="padding:8px 10px">${escHtml(p.descripcion)}</td>
+            <td style="padding:8px 10px;color:#64748b">${escHtml(p.ubicacion)}</td>
+            <td style="padding:8px 10px;text-align:right">${fmtNum(p.cantidad)}</td>
+            <td style="padding:8px 10px;text-align:right;font-weight:700">${fmtMoneda(p.totalVenta)}</td>
+            <td style="padding:8px 10px;text-align:right">${p.porcentaje}%</td>
+          </tr>
+        `).join('');
+      }
+    }
+  } catch (err) {
+    showMsg('Error cargando Dashboard: ' + err.message);
+  }
+}
+
+// ==========================================
+// 3. REPORTE DE UTILIDADES Y RENTABILIDAD
+// ==========================================
+let utDataCache = null;
+let utTabActual = 'top';
+
+function mostrarUtilidades(addToHistory = true) {
+  cambiarVista('utilidades', addToHistory);
+  cargarUtilidades();
+}
+
+function setUtRango(tipo) {
+  const desdeEl = document.getElementById('utDesde');
+  const hastaEl = document.getElementById('utHasta');
+  const hoy = new Date();
+  const hasta = fmtFechaISO(hoy);
+  let desde = hasta;
+  if (tipo === 'semana') {
+    const d = new Date(hoy);
+    d.setDate(d.getDate() - 6);
+    desde = fmtFechaISO(d);
+  } else if (tipo === 'mes') {
+    desde = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
+  }
+  if (desdeEl) desdeEl.value = desde;
+  if (hastaEl) hastaEl.value = hasta;
+  cargarUtilidades();
+}
+
+async function cargarUtilidades() {
+  const desdeEl = document.getElementById('utDesde');
+  const hastaEl = document.getElementById('utHasta');
+  const body = document.getElementById('utTableBody');
+  if (body) body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:18px;color:#64748b">⏳ Calculando utilidades y rentabilidad...</td></tr>';
+  const params = new URLSearchParams();
+  if (desdeEl && desdeEl.value) params.set('desde', desdeEl.value);
+  if (hastaEl && hastaEl.value) params.set('hasta', hastaEl.value);
+  try {
+    const data = await api('/utilidades/resumen?' + params.toString(), { loadingText: 'Calculando Utilidades...' });
+    utDataCache = data;
+    if (desdeEl && !desdeEl.value && data.desde) desdeEl.value = data.desde;
+    if (hastaEl && !hastaEl.value && data.hasta) hastaEl.value = data.hasta;
+
+    const k = data.kpis || {};
+    document.getElementById('utKpiVentas').textContent = fmtMoneda(k.totalVentas);
+    document.getElementById('utKpiCostos').textContent = fmtMoneda(k.totalCostos);
+    document.getElementById('utKpiUtilidad').textContent = fmtMoneda(k.utilidadNeta);
+    document.getElementById('utKpiMargen').textContent = `${k.margenGlobalPct || 0}% (ROI ${k.roiGlobalPct || 0}%)`;
+
+    renderTablaUtilidades();
+  } catch (err) {
+    showMsg('Error cargando utilidades: ' + err.message);
+  }
+}
+
+function cambiarTabUtilidades(tab) {
+  utTabActual = tab;
+  const map = { top: 'utTabBtnTop', bajo: 'utTabBtnBajo', diario: 'utTabBtnDiario' };
+  Object.entries(map).forEach(([k, id]) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.className = k === tab ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+  });
+  renderTablaUtilidades();
+}
+
+function renderTablaUtilidades() {
+  const head = document.getElementById('utTableHead');
+  const body = document.getElementById('utTableBody');
+  if (!head || !body || !utDataCache) return;
+
+  if (utTabActual === 'diario') {
+    head.innerHTML = `<tr>
+      <th style="padding:8px 10px;text-align:left">Fecha</th>
+      <th style="padding:8px 10px;text-align:right">Unidades</th>
+      <th style="padding:8px 10px;text-align:right">Total Venta</th>
+      <th style="padding:8px 10px;text-align:right">Total Costo</th>
+      <th style="padding:8px 10px;text-align:right">Utilidad</th>
+      <th style="padding:8px 10px;text-align:right">Margen %</th>
+    </tr>`;
+    const rows = utDataCache.resumenDiario || [];
+    body.innerHTML = rows.length ? rows.map((d) => `
+      <tr style="border-bottom:1px solid #e2e8f0">
+        <td style="padding:8px 10px;font-weight:600">${escHtml(d.fecha)}</td>
+        <td style="padding:8px 10px;text-align:right">${fmtNum(d.items)}</td>
+        <td style="padding:8px 10px;text-align:right">${fmtMoneda(d.totalVenta)}</td>
+        <td style="padding:8px 10px;text-align:right;color:#dc2626">${fmtMoneda(d.totalCosto)}</td>
+        <td style="padding:8px 10px;text-align:right;font-weight:700;color:#059669">${fmtMoneda(d.utilidad)}</td>
+        <td style="padding:8px 10px;text-align:right">${d.margenPct}%</td>
+      </tr>
+    `).join('') : '<tr><td colspan="6" style="text-align:center;padding:16px">Sin datos para el rango seleccionado.</td></tr>';
+    return;
+  }
+
+  const list = utTabActual === 'bajo' ? (utDataCache.bajoMargen || []) : (utDataCache.topRentables || []);
+  head.innerHTML = `<tr>
+    <th style="padding:8px 10px;text-align:left">Producto</th>
+    <th style="padding:8px 10px;text-align:left">Código</th>
+    <th style="padding:8px 10px;text-align:right">Unid.</th>
+    <th style="padding:8px 10px;text-align:right">Venta Total</th>
+    <th style="padding:8px 10px;text-align:right">Costo Total</th>
+    <th style="padding:8px 10px;text-align:right">Utilidad</th>
+    <th style="padding:8px 10px;text-align:right">Margen %</th>
+  </tr>`;
+  body.innerHTML = list.length ? list.map((p) => {
+    const colorMargen = p.margenPct < 10 ? '#dc2626' : '#059669';
+    return `
+      <tr style="border-bottom:1px solid #e2e8f0">
+        <td style="padding:8px 10px;font-weight:600">${escHtml(p.descripcion)}</td>
+        <td style="padding:8px 10px;color:#64748b">${escHtml(p.codigo)}</td>
+        <td style="padding:8px 10px;text-align:right">${fmtNum(p.unidades)}</td>
+        <td style="padding:8px 10px;text-align:right">${fmtMoneda(p.totalVenta)}</td>
+        <td style="padding:8px 10px;text-align:right">${fmtMoneda(p.totalCosto)}</td>
+        <td style="padding:8px 10px;text-align:right;font-weight:700;color:${p.utilidad < 0 ? '#dc2626' : '#059669'}">${fmtMoneda(p.utilidad)}</td>
+        <td style="padding:8px 10px;text-align:right;font-weight:700;color:${colorMargen}">${p.margenPct}%</td>
+      </tr>
+    `;
+  }).join('') : '<tr><td colspan="7" style="text-align:center;padding:16px">Sin productos en esta categoría.</td></tr>';
+}
+
+// ==========================================
+// ARTÍCULOS Y ARCHIVO DE PRODUCTOS
+// ==========================================
+let articulosCache = [];
+let articulosAuxCargados = false;
+let artEditandoId = null;
+
+async function mostrarArticulos(addToHistory = true) {
+  cambiarVista('articulos', addToHistory);
+  if (!articulosAuxCargados) await cargarAuxiliaresArticulos();
+  await cargarArticulos();
+}
+
+async function cargarAuxiliaresArticulos() {
+  try {
+    const res = await api('/articulos/aux');
+    const filtroUb = document.getElementById('artFiltroUbica');
+    const modalUb = document.getElementById('artUBICA');
+    const modalProv = document.getElementById('artPROVEEDOR');
+
+    if (filtroUb) {
+      filtroUb.innerHTML = '<option value="">Todas las ubicaciones</option>' +
+        (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    }
+    if (modalUb) {
+      modalUb.innerHTML = '<option value="">-- Seleccione --</option>' +
+        (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    }
+    if (modalProv) {
+      modalProv.innerHTML = '<option value="">-- Seleccione --</option>' +
+        (res.proveedores || []).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
+    }
+    articulosAuxCargados = true;
+  } catch (err) {
+    console.warn('Error cargando auxiliares artículos:', err.message);
+  }
+}
+
+async function cargarArticulos() {
+  const q = (document.getElementById('artSearch')?.value || '').trim();
+  try {
+    const url = q ? `/articulos?q=${encodeURIComponent(q)}` : '/articulos';
+    const res = await api(url);
+    articulosCache = res.articulos || [];
+    filtrarArticulosLocal();
+  } catch (err) {
+    showMsg('Error cargando artículos: ' + err.message);
+  }
+}
+
+function filtrarArticulosLocal() {
+  const term = (document.getElementById('artSearch')?.value || '').trim().toLowerCase();
+  const ub = (document.getElementById('artFiltroUbica')?.value || '').trim().toUpperCase();
+  const tipo = (document.getElementById('artFiltroTipo')?.value || '').trim();
+
+  const filtrados = articulosCache.filter((a) => {
+    if (term) {
+      const hit = [a.NOMBRE, a.CODIGOA, a.BARRAS, a.CODDIBAL].some((v) => String(v || '').toLowerCase().includes(term));
+      if (!hit) return false;
+    }
+    if (ub && String(a.UBICA || '').trim().toUpperCase() !== ub) return false;
+    if (tipo === 'promo' && !Number(a.PROMOCION)) return false;
+    if (tipo === 'pesado' && !Number(a.PESADO)) return false;
+    if (tipo === 'bajo' && Number(a.EXISTENCIA || 0) > 5) return false;
+    return true;
+  });
+
+  const badge = document.getElementById('artTotalBadge');
+  if (badge) badge.textContent = `${filtrados.length} artículos`;
+
+  const tbody = document.getElementById('articulosTableBody');
+  if (!tbody) return;
+  const mostrar = filtrados.slice(0, 300);
+  tbody.innerHTML = mostrar.length ? mostrar.map((a) => `
+    <tr>
+      <td>${escHtml(a.CODIGOA)}</td>
+      <td>${escHtml(a.BARRAS || '')}</td>
+      <td><strong>${escHtml(a.NOMBRE)}</strong></td>
+      <td>${escHtml(a.UBICA || '')}</td>
+      <td style="text-align:right">${fmtMoneda(a.COMPRA)}</td>
+      <td style="text-align:right;font-weight:700;color:#0f62fe">${fmtMoneda(a.VENTA1)}</td>
+      <td style="text-align:right">${fmtNum(a.EXISTENCIA)}</td>
+      <td style="text-align:center;white-space:nowrap">
+        <button type="button" class="btn btn-secondary btn-sm" onclick='abrirModalCambioPrecioRapidoDirecto(${JSON.stringify(a)})' title="Cambio rápido de precio">💲</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick='abrirModalEditarArticulo(${JSON.stringify(a)})' title="Editar">✏️</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="eliminarArticulo('${escHtml(a.ACODIGO || a.CODIGOA)}','${escHtml(a.NOMBRE)}')" title="Eliminar">🗑️</button>
+      </td>
+    </tr>
+  `).join('') : '<tr><td colspan="8" style="text-align:center;padding:16px">No se encontraron artículos.</td></tr>';
+}
+
+async function abrirModalNuevoArticulo() {
+  if (!articulosAuxCargados) await cargarAuxiliaresArticulos();
+  artEditandoId = null;
+  document.getElementById('modalArticuloTitulo').textContent = 'Nuevo Artículo';
+  document.getElementById('formArticulo').reset();
+  document.getElementById('artACODIGO').value = '';
+  togglePromocionCampos();
+  document.getElementById('modalArticulo').classList.remove('hidden');
+  await generarSiguienteCodigo();
+}
+
+async function abrirModalEditarArticulo(a) {
+  if (!articulosAuxCargados) await cargarAuxiliaresArticulos();
+  artEditandoId = a.ACODIGO || a.CODIGOA;
+  document.getElementById('modalArticuloTitulo').textContent = 'Editar Artículo';
+  document.getElementById('artACODIGO').value = a.ACODIGO || '';
+  document.getElementById('artCODIGOA').value = (a.CODIGOA || '').trim();
+  document.getElementById('artCODDIBAL').value = (a.CODDIBAL || '').trim();
+  document.getElementById('artBARRAS').value = (a.BARRAS || '').trim();
+  document.getElementById('artNOMBRE').value = (a.NOMBRE || '').trim();
+  document.getElementById('artPROMOCION').checked = !!Number(a.PROMOCION);
+  document.getElementById('artCAJAPOR').value = a.CAJAPOR || 1;
+  document.getElementById('artDESCRIPCION').value = (a.descripcion || '').trim();
+  document.getElementById('artREFERENCIA').value = a.REFERENCIA || 0;
+  document.getElementById('artPROVEEDOR').value = (a.proveedor || '').trim();
+  document.getElementById('artUBICA').value = (a.UBICA || '').trim();
+  document.getElementById('artCOMPRA').value = a.COMPRA || 0;
+  document.getElementById('artVENTA1').value = a.VENTA1 || 0;
+  document.getElementById('artP_VENTA').value = a.p_venta || 0;
+  document.getElementById('artP_COSTO').value = a.p_costo || 0;
+  document.getElementById('artIMPTO').value = a.IMPTO || 0;
+  document.getElementById('artEXISTENCIA').value = a.EXISTENCIA || 0;
+  document.getElementById('artDTO').value = a.DTO || 0;
+  document.getElementById('artUTILIDAD').value = a.UTILIDAD || 0;
+  document.getElementById('artTOTAL').value = a.TOTAL || 0;
+  document.getElementById('artUNIDAD').checked = !!Number(a.UNIDAD);
+  document.getElementById('artPESADO').checked = !!Number(a.PESADO);
+  document.getElementById('artDIBAL').checked = !!Number(a.DIBAL);
+  togglePromocionCampos();
+  calcularUtilidad();
+  document.getElementById('modalArticulo').classList.remove('hidden');
+}
+
+function cerrarModalArticulo() {
+  document.getElementById('modalArticulo').classList.add('hidden');
+}
+
+function cerrarModalYMenuPrincipal() {
+  cerrarModalArticulo();
+  mostrarInicio();
+}
+
+async function generarSiguienteCodigo() {
+  try {
+    const res = await api('/articulos/siguiente-codigo');
+    if (res.siguiente) {
+      document.getElementById('artCODIGOA').value = res.siguiente;
+      if (!document.getElementById('artCODDIBAL').value) {
+        document.getElementById('artCODDIBAL').value = res.siguiente;
+      }
+    }
+  } catch (err) {
+    showMsg('Error generando código: ' + err.message);
+  }
+}
+
+function togglePromocionCampos() {
+  const checked = document.getElementById('artPROMOCION')?.checked;
+  const box = document.getElementById('promoBox');
+  if (box) box.style.display = checked ? 'grid' : 'none';
+}
+
+function onProveedorChange() {}
+
+async function agregarNuevoProveedor() {
+  const nombre = prompt('Nombre del nuevo proveedor:');
+  if (!nombre || !nombre.trim()) return;
+  const nit = prompt('NIT o Cédula (opcional):') || '';
+  try {
+    await api('/articulos/proveedor', {
+      method: 'POST',
+      body: JSON.stringify({ nombre: nombre.trim(), nit: nit.trim() })
+    });
+    await cargarAuxiliaresArticulos();
+    document.getElementById('artPROVEEDOR').value = nombre.trim();
+    showMsg('Proveedor registrado', 'ok');
+  } catch (err) {
+    showMsg('Error creando proveedor: ' + err.message);
+  }
+}
+
+function calcularUtilidad() {
+  const compra = Number(document.getElementById('artCOMPRA')?.value || 0);
+  const venta = Number(document.getElementById('artVENTA1')?.value || 0);
+  const total = venta - compra;
+  const pct = compra > 0 ? ((total / compra) * 100) : (venta > 0 ? 100 : 0);
+  const utEl = document.getElementById('artUTILIDAD');
+  const totEl = document.getElementById('artTOTAL');
+  if (utEl) utEl.value = pct.toFixed(2);
+  if (totEl) totEl.value = total.toFixed(2);
+}
+
+async function guardarArticulo() {
+  const body = {
+    ACODIGO: document.getElementById('artACODIGO').value || undefined,
+    CODIGOA: document.getElementById('artCODIGOA').value.trim(),
+    CODDIBAL: document.getElementById('artCODDIBAL').value.trim(),
+    BARRAS: document.getElementById('artBARRAS').value.trim(),
+    NOMBRE: document.getElementById('artNOMBRE').value.trim(),
+    PROMOCION: document.getElementById('artPROMOCION').checked ? 1 : 0,
+    CAJAPOR: Number(document.getElementById('artCAJAPOR').value || 1),
+    descripcion: document.getElementById('artDESCRIPCION').value.trim(),
+    REFERENCIA: Number(document.getElementById('artREFERENCIA').value || 0),
+    proveedor: document.getElementById('artPROVEEDOR').value.trim(),
+    UBICA: document.getElementById('artUBICA').value.trim(),
+    COMPRA: Number(document.getElementById('artCOMPRA').value || 0),
+    VENTA1: Number(document.getElementById('artVENTA1').value || 0),
+    p_venta: Number(document.getElementById('artP_VENTA').value || 0),
+    p_costo: Number(document.getElementById('artP_COSTO').value || 0),
+    IMPTO: Number(document.getElementById('artIMPTO').value || 0),
+    EXISTENCIA: Number(document.getElementById('artEXISTENCIA').value || 0),
+    DTO: Number(document.getElementById('artDTO').value || 0),
+    UTILIDAD: Number(document.getElementById('artUTILIDAD').value || 0),
+    TOTAL: Number(document.getElementById('artTOTAL').value || 0),
+    UNIDAD: document.getElementById('artUNIDAD').checked ? 1 : 0,
+    PESADO: document.getElementById('artPESADO').checked ? 1 : 0,
+    DIBAL: document.getElementById('artDIBAL').checked ? 1 : 0
+  };
+  try {
+    if (artEditandoId) {
+      await api('/articulos', { method: 'PUT', body: JSON.stringify(body) });
+      showMsg('Artículo actualizado', 'ok');
+    } else {
+      await api('/articulos', { method: 'POST', body: JSON.stringify(body) });
+      showMsg('Artículo creado', 'ok');
+    }
+    cerrarModalArticulo();
+    await cargarArticulos();
+  } catch (err) {
+    showMsg('Error guardando artículo: ' + err.message);
+  }
+}
+
+async function eliminarArticulo(id, nombre) {
+  if (!confirm(`¿Seguro que desea eliminar el artículo "${nombre}"?`)) return;
+  try {
+    await api('/articulos/' + encodeURIComponent(id), { method: 'DELETE' });
+    showMsg('Artículo eliminado', 'ok');
+    await cargarArticulos();
+  } catch (err) {
+    showMsg('Error eliminando artículo: ' + err.message);
+  }
+}
+
+// ==========================================
+// CAMBIO RÁPIDO DE PRECIO
+// ==========================================
+let qpDebounce = null;
+let qpArticuloActual = null;
+
+function mostrarCambioPrecio(addToHistory = true) {
+  cambiarVista('cambioPrecio', addToHistory);
+  const inp = document.getElementById('qpSearchInput');
+  if (inp) {
+    inp.focus();
+    buscarQpArticulos(inp.value.trim());
+  }
+}
+
+function handleQpSearchKeydown(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    buscarQpArticulos(document.getElementById('qpSearchInput').value.trim());
+  }
+}
+
+function handleQpSearchInput() {
+  clearTimeout(qpDebounce);
+  const q = (document.getElementById('qpSearchInput')?.value || '').trim();
+  const clearBtn = document.getElementById('qpClearBtn');
+  if (clearBtn) clearBtn.style.display = q ? 'inline-block' : 'none';
+  qpDebounce = setTimeout(() => buscarQpArticulos(q), 250);
+}
+
+function limpiarQpBusqueda() {
+  const inp = document.getElementById('qpSearchInput');
+  if (inp) inp.value = '';
+  const clearBtn = document.getElementById('qpClearBtn');
+  if (clearBtn) clearBtn.style.display = 'none';
+  buscarQpArticulos('');
+}
+
+let _qpLastList = [];
+
+async function buscarQpArticulos(q) {
+  try {
+    const url = q ? `/articulos?q=${encodeURIComponent(q)}` : '/articulos';
+    const res = await api(url);
+    const list = (res.articulos || []).slice(0, 100);
+    _qpLastList = list;
+    const countEl = document.getElementById('qpResultCount');
+    if (countEl) countEl.textContent = `${list.length} resultados`;
+
+    const tb = document.getElementById('qpTableBody');
+    if (tb) {
+      tb.innerHTML = list.length ? list.map((a, idx) => {
+        const compra = Number(a.COMPRA || 0);
+        const venta = Number(a.VENTA1 || 0);
+        const utilPct = compra > 0 ? (((venta - compra) / compra) * 100).toFixed(1) : '—';
+        return `
+        <tr>
+          <td>${escHtml(a.CODIGOA)}</td>
+          <td><strong>${escHtml(a.NOMBRE)}</strong></td>
+          <td style="text-align:right">${fmtMoneda(a.COMPRA)}</td>
+          <td style="text-align:right;font-weight:700;color:#0f62fe">${fmtMoneda(a.VENTA1)}</td>
+          <td style="text-align:center">${utilPct === '—' ? '—' : utilPct + '%'}</td>
+          <td style="text-align:center">
+            <button type="button" class="btn btn-primary btn-sm" onclick="abrirModalCambioPrecioRapidoDirecto(_qpLastList[${idx}])">💲 Cambiar</button>
+          </td>
+        </tr>`;
+      }).join('') : '<tr><td colspan="6" style="text-align:center;padding:16px">No hay coincidencias.</td></tr>';
+    }
+
+    const cards = document.getElementById('qpCardsList');
+    if (cards) {
+      cards.innerHTML = list.length ? list.map((a, idx) => `
+        <div class="qp-art-card" onclick="abrirModalCambioPrecioRapidoDirecto(_qpLastList[${idx}])">
+          <div class="qp-art-card-icon">$</div>
+          <div class="qp-art-card-info">
+            <p class="qp-art-card-name" style="white-space:normal;word-break:break-word">${escHtml(a.NOMBRE)}</p>
+            <div class="qp-art-card-meta">
+              <span>Cód: ${escHtml(a.CODIGOA)}</span>
+              <span>Stock: ${fmtNum(a.EXISTENCIA)}</span>
+            </div>
+          </div>
+          <div class="qp-art-card-price">
+            <div>${fmtMoneda(a.VENTA1)}</div>
+            <div class="qp-art-card-price-sub">Costo ${fmtMoneda(a.COMPRA)}</div>
+          </div>
+        </div>
+      `).join('') : '<div style="text-align:center;padding:24px;color:#64748b">No hay coincidencias.</div>';
+    }
+  } catch (err) {
+    showMsg('Error buscando artículos: ' + err.message);
+  }
+}
+
+function abrirModalCambioPrecioRapidoDirecto(a) {
+  qpArticuloActual = a;
+  document.getElementById('qpArtId').value = a.ACODIGO || a.ID || a.CODIGOA || '';
+  document.getElementById('qpArtCompra').value = Number(a.COMPRA || 0);
+  document.getElementById('qpArtPrecioAnterior').value = Number(a.VENTA1 || 0);
+  document.getElementById('qpArtNombre').textContent = (a.NOMBRE || '').trim();
+  document.getElementById('qpArtCodigo').textContent = (a.CODIGOA || '').trim();
+  document.getElementById('qpArtBarras').textContent = (a.BARRAS || 'N/A').trim();
+  document.getElementById('qpArtStock').textContent = fmtNum(a.EXISTENCIA);
+  document.getElementById('qpArtCompraLabel').textContent = fmtMoneda(a.COMPRA);
+  document.getElementById('qpArtPrecioActualLabel').textContent = fmtMoneda(a.VENTA1);
+  const nuevoInp = document.getElementById('qpNuevoPrecio');
+  nuevoInp.value = Number(a.VENTA1 || 0);
+  calcularQpUtilidad();
+  document.getElementById('modalCambioPrecioRapido').classList.remove('hidden');
+  setTimeout(() => { nuevoInp.focus(); nuevoInp.select(); }, 50);
+}
+
+function cerrarModalCambioPrecio() {
+  document.getElementById('modalCambioPrecioRapido').classList.add('hidden');
+}
+
+function calcularQpUtilidad() {
+  const compra = Number(document.getElementById('qpArtCompra').value || 0);
+  const anterior = Number(document.getElementById('qpArtPrecioAnterior').value || 0);
+  const nuevo = Number(document.getElementById('qpNuevoPrecio').value || 0);
+  const diff = nuevo - anterior;
+  const varPct = anterior > 0 ? ((diff / anterior) * 100).toFixed(1) : '0.0';
+  document.getElementById('qpVariacionLabel').textContent = `${diff >= 0 ? '+' : ''}${fmtMoneda(diff)} (${varPct}%)`;
+  const ut = nuevo - compra;
+  const utPct = compra > 0 ? ((ut / compra) * 100).toFixed(1) : '100.0';
+  document.getElementById('qpUtilidadLabel').textContent = `${fmtMoneda(ut)} (${utPct}%)`;
+  const alerta = document.getElementById('qpAlertaCosto');
+  if (alerta) alerta.style.display = (nuevo > 0 && nuevo < compra) ? 'block' : 'none';
+}
+
+async function guardarCambioPrecioRapido() {
+  const nuevo = Number(document.getElementById('qpNuevoPrecio').value || 0);
+  if (nuevo <= 0) {
+    showMsg('El precio debe ser mayor a 0');
+    return;
+  }
+  try {
+    const res = await api('/articulos/precio-rapido', {
+      method: 'PUT',
+      body: JSON.stringify({
+        id: document.getElementById('qpArtId').value,
+        acodigo: qpArticuloActual?.ACODIGO,
+        codigoa: qpArticuloActual?.CODIGOA,
+        venta: nuevo
+      })
+    });
+    showMsg(res.message || 'Precio actualizado', 'ok');
+    cerrarModalCambioPrecio();
+    if (vistaActual === 'cambioPrecio') {
+      buscarQpArticulos((document.getElementById('qpSearchInput')?.value || '').trim());
+    } else if (vistaActual === 'articulos') {
+      cargarArticulos();
+    }
+  } catch (err) {
+    showMsg('Error actualizando precio: ' + err.message);
+  }
+}
+
+// ==========================================
+// CAMBIAR FORMA DE PAGO
+// ==========================================
+let fpMediosCache = [];
+
+async function mostrarFormaPago(addToHistory = true) {
+  cambiarVista('formaPago', addToHistory);
+  if (fpMediosCache.length === 0) await cargarMediosPago();
+  const inp = document.getElementById('fpSearchInput');
+  if (inp) inp.focus();
+}
+
+async function cargarMediosPago() {
+  try {
+    const res = await api('/forma-pago/medios');
+    fpMediosCache = res.medios || [];
+    const opts = '<option value="">-- Seleccione --</option>' +
+      fpMediosCache.map((m) => `<option value="${escHtml(m.NOMBRE)}">${escHtml(m.NOMBRE)}</option>`).join('');
+    const c1 = document.getElementById('fpDirectComboMedios');
+    const c2 = document.getElementById('mfpComboMedios');
+    if (c1) c1.innerHTML = opts;
+    if (c2) c2.innerHTML = opts;
+  } catch (err) {
+    console.warn('Error cargando medios de pago:', err.message);
+  }
+}
+
+function limpiarFpBusqueda() {
+  const inp = document.getElementById('fpSearchInput');
+  if (inp) inp.value = '';
+  document.getElementById('fpEstadoInicial')?.classList.remove('hidden');
+  document.getElementById('fpResultadoPanel')?.classList.add('hidden');
+  document.getElementById('fpSuccessAlert')?.classList.add('hidden');
+}
+
+async function buscarFacturaPorNumero() {
+  const num = (document.getElementById('fpSearchInput')?.value || '').trim();
+  if (!num) {
+    showMsg('Ingrese un número de factura');
+    return;
+  }
+  document.getElementById('fpEstadoInicial')?.classList.add('hidden');
+  document.getElementById('fpResultadoPanel')?.classList.add('hidden');
+  document.getElementById('fpEstadoCargando')?.classList.remove('hidden');
+  document.getElementById('fpSuccessAlert')?.classList.add('hidden');
+  try {
+    if (fpMediosCache.length === 0) await cargarMediosPago();
+    const res = await api('/forma-pago/factura/' + encodeURIComponent(num));
+    const list = res.facturas || [];
+    document.getElementById('fpEstadoCargando')?.classList.add('hidden');
+    document.getElementById('fpResultadoPanel')?.classList.remove('hidden');
+
+    if (list.length === 0) {
+      document.getElementById('fpCoincidenciasMultiples')?.classList.add('hidden');
+      document.getElementById('fpDetalleFacturaCard')?.classList.add('hidden');
+      showMsg('No se encontró ninguna factura con ese número');
+      return;
+    }
+
+    if (list.length === 1) {
+      document.getElementById('fpCoincidenciasMultiples')?.classList.add('hidden');
+      mostrarDetalleFacturaFp(list[0]);
+    } else {
+      const mult = document.getElementById('fpCoincidenciasMultiples');
+      const listaEl = document.getElementById('fpListaCoincidencias');
+      document.getElementById('fpDetalleFacturaCard')?.classList.add('hidden');
+      if (mult) mult.classList.remove('hidden');
+      if (listaEl) {
+        listaEl.innerHTML = list.map((f) => `
+          <button type="button" class="btn btn-secondary btn-sm" style="margin:4px" onclick='mostrarDetalleFacturaFp(${JSON.stringify(f)})'>
+            #${escHtml(f.NUMERO)} - ${fmtMoneda(f.VALORVENTA)} (${escHtml(f.FPAGOEFECTIVO)})
+          </button>
+        `).join('');
+      }
+    }
+  } catch (err) {
+    document.getElementById('fpEstadoCargando')?.classList.add('hidden');
+    showMsg('Error buscando factura: ' + err.message);
+  }
+}
+
+function mostrarDetalleFacturaFp(f) {
+  document.getElementById('fpDetalleFacturaCard')?.classList.remove('hidden');
+  document.getElementById('fpCardNumero').textContent = f.NUMERO || '';
+  document.getElementById('fpCardTotal').textContent = fmtMoneda(f.VALORVENTA);
+  document.getElementById('fpCardCliente').textContent = f.VCLIENTE || 'CONSUMIDOR FINAL';
+  document.getElementById('fpCardFecha').textContent = f.FECHA_T ? String(f.FECHA_T).substring(0, 10) : '';
+  document.getElementById('fpCardCaja').textContent = f.CAJA || '';
+  document.getElementById('fpCardPagoActual').textContent = f.FPAGOEFECTIVO || 'EFECTIVO';
+  document.getElementById('fpDirectIdCompro').value = f.ID_COMPRO || '';
+  document.getElementById('fpDirectNumero').value = f.NUMERO || '';
+  document.getElementById('fpDirectComboMedios').value = (f.FPAGOEFECTIVO || '').trim();
+}
+
+async function guardarCambioFormaPagoDirecto() {
+  const id_compro = document.getElementById('fpDirectIdCompro').value;
+  const numero = document.getElementById('fpDirectNumero').value;
+  const nuevaFormaPago = document.getElementById('fpDirectComboMedios').value;
+  if (!nuevaFormaPago) {
+    showMsg('Seleccione la nueva forma de pago');
+    return;
+  }
+  try {
+    const res = await api('/forma-pago/cambiar', {
+      method: 'PUT',
+      body: JSON.stringify({ id_compro, numero, nuevaFormaPago })
+    });
+    document.getElementById('fpCardPagoActual').textContent = nuevaFormaPago;
+    const alertBox = document.getElementById('fpSuccessAlert');
+    const alertTxt = document.getElementById('fpSuccessAlertText');
+    if (alertBox && alertTxt) {
+      alertTxt.textContent = res.message || 'Forma de pago actualizada';
+      alertBox.classList.remove('hidden');
+    }
+    showMsg(res.message || 'Forma de pago actualizada', 'ok');
+  } catch (err) {
+    showMsg('Error cambiando forma de pago: ' + err.message);
+  }
+}
+
+function cerrarModalFormaPago() {
+  document.getElementById('modalCambiarFormaPago')?.classList.add('hidden');
+}
+
+async function guardarCambioFormaPago() {
+  const id_compro = document.getElementById('mfpIdCompro').value;
+  const numero = document.getElementById('mfpNumeroHidden').value;
+  const nuevaFormaPago = document.getElementById('mfpComboMedios').value;
+  try {
+    const res = await api('/forma-pago/cambiar', {
+      method: 'PUT',
+      body: JSON.stringify({ id_compro, numero, nuevaFormaPago })
+    });
+    showMsg(res.message || 'Forma de pago actualizada', 'ok');
+    cerrarModalFormaPago();
+  } catch (err) {
+    showMsg('Error: ' + err.message);
+  }
+}
+
+// ==========================================
+// VENTAS POR UBICACIÓN
+// ==========================================
+let vuAuxCargado = false;
+
+async function mostrarVentasUbicacion(addToHistory = true) {
+  cambiarVista('ventasUbicacion', addToHistory);
+  if (!vuAuxCargado) {
+    try {
+      const res = await api('/ventas-ubicacion/ubicaciones');
+      const sel = document.getElementById('vuComboUbicacion');
+      if (sel) {
+        sel.innerHTML = '<option value="">-- Todas las Ubicaciones --</option>' +
+          (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+      }
+      vuAuxCargado = true;
+    } catch (err) {
+      showMsg('Error cargando ubicaciones: ' + err.message);
+    }
+  }
+  const fi = document.getElementById('vuFechaInicio');
+  const ff = document.getElementById('vuFechaFin');
+  if (fi && !fi.value) fi.value = hoyISO();
+  if (ff && !ff.value) ff.value = hoyISO();
+}
+
+function limpiarFiltrosUbicacion() {
+  document.getElementById('vuComboUbicacion').value = '';
+  document.getElementById('vuFechaInicio').value = hoyISO();
+  document.getElementById('vuFechaFin').value = hoyISO();
+  consultarVentasUbicacion();
+}
+
+async function consultarVentasUbicacion() {
+  const ub = document.getElementById('vuComboUbicacion').value;
+  const fi = document.getElementById('vuFechaInicio').value;
+  const ff = document.getElementById('vuFechaFin').value;
+  document.getElementById('vuLoading')?.classList.remove('hidden');
+  document.getElementById('vuResultadosPanel')?.classList.add('hidden');
+  try {
+    const p = new URLSearchParams();
+    if (ub) p.set('ubicacion', ub);
+    if (fi) p.set('fechaInicio', fi);
+    if (ff) p.set('fechaFin', ff);
+    const res = await api('/ventas-ubicacion/consulta?' + p.toString());
+    const r = res.resumen || {};
+    document.getElementById('vuKpiTotalVentas').textContent = fmtMoneda(r.totalVentas);
+    document.getElementById('vuKpiTotalCantidad').textContent = fmtNum(r.totalCantidad);
+    document.getElementById('vuKpiTotalArticulos').textContent = (res.porArticulo || []).length;
+    document.getElementById('vuKpiSubRegistros').textContent = `${r.totalRegistros || 0} registros`;
+    document.getElementById('vuResultCount').textContent = `${(res.porArticulo || []).length} productos`;
+
+    document.getElementById('vuTableProductosBody').innerHTML = (res.porArticulo || []).map((a) => `
+      <tr>
+        <td>${escHtml(a.DESCRIPCION)}</td>
+        <td style="text-align:right">${fmtNum(a.CANTIDAD)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(a.TOTAL)}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="3" style="text-align:center;padding:12px">Sin datos</td></tr>';
+
+    document.getElementById('vuTableDetalleBody').innerHTML = (res.detalle || []).map((d) => `
+      <tr>
+        <td>${d.VFECHA ? String(d.VFECHA).substring(0, 10) : ''}</td>
+        <td>${escHtml(d.V_N_FACTURA)}</td>
+        <td>${escHtml(d.DESCRIPCION)}</td>
+        <td style="text-align:right">${fmtNum(d.VCANTIDAD)}</td>
+        <td style="text-align:right">${fmtMoneda(d.TOTAL)}</td>
+        <td>${escHtml(d.UBICACION)}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="6" style="text-align:center;padding:12px">Sin detalles</td></tr>';
+
+    document.getElementById('vuResultadosPanel')?.classList.remove('hidden');
+  } catch (err) {
+    showMsg('Error consultando ventas por ubicación: ' + err.message);
+  } finally {
+    document.getElementById('vuLoading')?.classList.add('hidden');
+  }
+}
+
+function cambiarVuTab(tab) {
+  const esProd = tab === 'productos';
+  document.getElementById('vuVistaProductos')?.classList.toggle('hidden', !esProd);
+  document.getElementById('vuVistaDetalle')?.classList.toggle('hidden', esProd);
+  document.getElementById('vuTabBtnProductos')?.classList.toggle('active', esProd);
+  document.getElementById('vuTabBtnDetalle')?.classList.toggle('active', !esProd);
+}
+
+// ==========================================
+// REPORTE DE IVA
+// ==========================================
+function mostrarReporteIva(addToHistory = true) {
+  cambiarVista('reporteIva', addToHistory);
+  const fi = document.getElementById('ivaFechaInicio');
+  const ff = document.getElementById('ivaFechaFin');
+  const hoy = new Date();
+  if (fi && !fi.value) fi.value = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
+  if (ff && !ff.value) ff.value = fmtFechaISO(hoy);
+}
+
+function alCambiarTipoOperacionIva() {
+  generarReporteIva();
+}
+
+async function generarReporteIva() {
+  const tipo = document.getElementById('ivaTipoOperacion')?.value || 'ventas';
+  const fi = document.getElementById('ivaFechaInicio')?.value || '';
+  const ff = document.getElementById('ivaFechaFin')?.value || '';
+  const agr = document.getElementById('ivaAgrupacion')?.value || 'mes';
+  document.getElementById('ivaLoading')?.classList.remove('hidden');
+  document.getElementById('ivaResultadosPanel')?.classList.add('hidden');
+  try {
+    const p = new URLSearchParams({ fechaInicio: fi, fechaFin: ff, agrupacion: agr });
+    const endpoint = tipo === 'devoluciones' ? '/reporte-iva/devoluciones' : '/reporte-iva/ventas';
+    const data = await api(endpoint + '?' + p.toString());
+
+    document.getElementById('ivaEmpresaNombre').textContent = data.empresa || '';
+    document.getElementById('ivaEmpresaNit').textContent = 'NIT: ' + (data.nit || '');
+    document.getElementById('ivaTituloRango').textContent = `${fi || 'Inicio'} al ${ff || 'Hoy'}`;
+    document.getElementById('ivaCantidadFacturas').textContent = `${data.totalItems || 0} registros`;
+
+    const t = data.totales || {};
+    document.getElementById('ivaKpiTotalVenta').textContent = fmtMoneda(t.totalVenta);
+    document.getElementById('ivaKpiTotalIva').textContent = fmtMoneda((t.iva5 || 0) + (t.iva19 || 0));
+    document.getElementById('ivaKpiTotalBases').textContent = fmtMoneda((t.base5 || 0) + (t.base19 || 0));
+    document.getElementById('ivaKpiTotalExento').textContent = fmtMoneda(t.exento);
+
+    document.getElementById('ivaTableResumenBody').innerHTML = (data.filas || []).map((f) => `
+      <tr>
+        <td><strong>${escHtml(f.periodo)}</strong></td>
+        <td style="text-align:right">${fmtMoneda(f.base5)}</td>
+        <td style="text-align:right">${fmtMoneda(f.iva5)}</td>
+        <td style="text-align:right">${fmtMoneda(f.base19)}</td>
+        <td style="text-align:right">${fmtMoneda(f.iva19)}</td>
+        <td style="text-align:right">${fmtMoneda(f.exento)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(f.totalVenta)}</td>
+      </tr>
+    `).join('');
+
+    document.getElementById('ivaTableResumenFoot').innerHTML = `
+      <tr style="font-weight:800;background:#f1f5f9">
+        <td>TOTALES</td>
+        <td style="text-align:right">${fmtMoneda(t.base5)}</td>
+        <td style="text-align:right">${fmtMoneda(t.iva5)}</td>
+        <td style="text-align:right">${fmtMoneda(t.base19)}</td>
+        <td style="text-align:right">${fmtMoneda(t.iva19)}</td>
+        <td style="text-align:right">${fmtMoneda(t.exento)}</td>
+        <td style="text-align:right">${fmtMoneda(t.totalVenta)}</td>
+      </tr>
+    `;
+
+    // Cargar detalle de facturas
+    const facRes = await api((tipo === 'devoluciones' ? '/reporte-iva/devoluciones-detalle?' : '/reporte-iva/facturas?') + p.toString());
+    const facs = facRes.facturas || facRes.items || [];
+    document.getElementById('ivaTableFacturasBody').innerHTML = facs.slice(0, 200).map((f) => `
+      <tr>
+        <td>${escHtml(f.numero || f.V_N_FACTURA)}</td>
+        <td>${escHtml(f.fecha || (f.VFECHA ? String(f.VFECHA).substring(0, 10) : ''))}</td>
+        <td>${escHtml(f.cliente || f.V_CLIENTE || '')}</td>
+        <td style="text-align:right">${fmtMoneda(f.base5 || 0)}</td>
+        <td style="text-align:right">${fmtMoneda(f.iva5 || 0)}</td>
+        <td style="text-align:right">${fmtMoneda(f.base19 || 0)}</td>
+        <td style="text-align:right">${fmtMoneda(f.iva19 || f.TOTALIVA || 0)}</td>
+        <td style="text-align:right">${fmtMoneda(f.exento || 0)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(f.totalVenta || f.TOTAL || 0)}</td>
+      </tr>
+    `).join('');
+
+    document.getElementById('ivaResultadosPanel')?.classList.remove('hidden');
+  } catch (err) {
+    showMsg('Error generando reporte IVA: ' + err.message);
+  } finally {
+    document.getElementById('ivaLoading')?.classList.add('hidden');
+  }
+}
+
+function cambiarIvaTab(tab) {
+  const esRes = tab === 'resumen';
+  document.getElementById('ivaVistaResumen')?.classList.toggle('hidden', !esRes);
+  document.getElementById('ivaVistaFacturas')?.classList.toggle('hidden', esRes);
+}
+
+function exportarReporteIvaExcel(formato) {
+  const tipo = document.getElementById('ivaTipoOperacion')?.value || 'ventas';
+  const fi = document.getElementById('ivaFechaInicio')?.value || '';
+  const ff = document.getElementById('ivaFechaFin')?.value || '';
+  const agr = document.getElementById('ivaAgrupacion')?.value || 'mes';
+  const token = localStorage.getItem('token') || '';
+  const url = `${API_BASE}/reporte-iva/exportar-excel?tipo=${encodeURIComponent(tipo)}&fechaInicio=${encodeURIComponent(fi)}&fechaFin=${encodeURIComponent(ff)}&agrupacion=${encodeURIComponent(agr)}&formato=${encodeURIComponent(formato)}&token=${encodeURIComponent(token)}`;
+  descargarConAuth(url, `reporte_iva.${formato}`);
+}
+
+async function descargarConAuth(url, filename) {
+  try {
+    const token = localStorage.getItem('token') || '';
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new Error('Error exportando archivo');
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (err) {
+    showMsg(err.message);
+  }
+}
+
+function imprimirReporteIva() {
+  window.print();
+}
+
+// ==========================================
+// GASTOS
+// ==========================================
+let gastosOffset = 0;
+const gastosLimit = 50;
+let gastosAuxCargados = false;
+let gastosAuxData = { cajas: [], tiposGasto: [], usuarios: [], siguienteNumero: 'GA-1' };
+
+async function mostrarGastos(addToHistory = true) {
+  cambiarVista('gastos', addToHistory);
+  if (!gastosAuxCargados) await cargarAuxiliaresGastos();
+  await consultarGastos(0);
+}
+
+async function cargarAuxiliaresGastos() {
+  try {
+    const res = await api('/gastos/auxiliares');
+    gastosAuxData = res;
+    const fc = document.getElementById('gastoFiltroCaja');
+    const ft = document.getElementById('gastoFiltroTipo');
+    const mc = document.getElementById('modalGastoCaja');
+    const mu = document.getElementById('modalGastoUsuario');
+    const mt = document.getElementById('modalGastoTipo');
+
+    if (fc) fc.innerHTML = '<option value="">Todas las cajas</option>' + (res.cajas || []).map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+    if (ft) ft.innerHTML = '<option value="">Todos los tipos</option>' + (res.tiposGasto || []).map((t) => `<option value="${escHtml(t)}">${escHtml(t)}</option>`).join('');
+    if (mc) mc.innerHTML = (res.cajas || []).map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+    if (mu) mu.innerHTML = (res.usuarios || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (mt) mt.innerHTML = (res.tiposGasto || []).map((t) => `<option value="${escHtml(t)}">${escHtml(t)}</option>`).join('');
+    gastosAuxCargados = true;
+  } catch (err) {
+    console.warn('Error auxiliares gastos:', err.message);
+  }
+}
+
+async function consultarGastos(offset = 0) {
+  gastosOffset = Math.max(0, offset);
+  const p = new URLSearchParams({ limit: gastosLimit, offset: gastosOffset });
+  const s = document.getElementById('gastoFiltroSearch')?.value.trim();
+  const fi = document.getElementById('gastoFiltroFechaIni')?.value;
+  const ff = document.getElementById('gastoFiltroFechaFin')?.value;
+  const c = document.getElementById('gastoFiltroCaja')?.value;
+  const t = document.getElementById('gastoFiltroTipo')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  if (c) p.set('caja', c);
+  if (t) p.set('tipoGasto', t);
+
+  try {
+    const res = await api('/gastos?' + p.toString());
+    document.getElementById('gastoKpiTotal').textContent = fmtMoneda(res.totalValor);
+    document.getElementById('gastoKpiCantidad').textContent = res.totalRegistros || 0;
+    document.getElementById('gastoKpiPromedio').textContent = fmtMoneda(res.promedio);
+    document.getElementById('gastosPaginacionInfo').textContent = `Mostrando ${res.items.length} de ${res.totalRegistros}`;
+
+    const tb = document.getElementById('gastosTableBody');
+    if (tb) {
+      tb.innerHTML = (res.items || []).map((g) => `
+        <tr>
+          <td>${escHtml(g.NUMEROGASTO)}</td>
+          <td>${escHtml(g.FECHA_STR)}</td>
+          <td>${escHtml(g.DESCRIPCIONSALIDA)}</td>
+          <td>${escHtml(g.TIPODEGASTO)}</td>
+          <td>${escHtml(g.CAJA)}</td>
+          <td>${escHtml(g.USUARIO)}</td>
+          <td style="text-align:right;font-weight:700">${fmtMoneda(g.VALORSALIDA)}</td>
+          <td style="text-align:center">
+            <button type="button" class="btn btn-primary btn-sm" onclick='abrirModalEditarGasto(${JSON.stringify(g)})'>✏️</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="eliminarGasto('${g.IDgastos}')">🗑️</button>
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="8" style="text-align:center;padding:14px">Sin gastos registrados.</td></tr>';
+    }
+    document.getElementById('gastosResultadosPanel')?.classList.remove('hidden');
+  } catch (err) {
+    showMsg('Error consultando gastos: ' + err.message);
+  }
+}
+
+function limpiarFiltrosGastos() {
+  document.getElementById('gastoFiltroSearch').value = '';
+  document.getElementById('gastoFiltroFechaIni').value = '';
+  document.getElementById('gastoFiltroFechaFin').value = '';
+  document.getElementById('gastoFiltroCaja').value = '';
+  document.getElementById('gastoFiltroTipo').value = '';
+  consultarGastos(0);
+}
+
+function gastosPaginaAnterior() {
+  if (gastosOffset >= gastosLimit) consultarGastos(gastosOffset - gastosLimit);
+}
+
+function gastosPaginaSiguiente() {
+  consultarGastos(gastosOffset + gastosLimit);
+}
+
+async function abrirModalCrearGasto() {
+  if (!gastosAuxCargados) await cargarAuxiliaresGastos();
+  document.getElementById('modalGastoTitulo').textContent = 'Nuevo Gasto';
+  document.getElementById('modalGastoId').value = '';
+  document.getElementById('modalGastoNumero').value = gastosAuxData.siguienteNumero || '';
+  document.getElementById('modalGastoFecha').value = hoyISO();
+  document.getElementById('modalGastoValor').value = '';
+  document.getElementById('modalGastoDescripcion').value = '';
+  document.getElementById('modalGasto').classList.remove('hidden');
+}
+
+async function abrirModalEditarGasto(g) {
+  if (!gastosAuxCargados) await cargarAuxiliaresGastos();
+  document.getElementById('modalGastoTitulo').textContent = 'Editar Gasto';
+  document.getElementById('modalGastoId').value = g.IDgastos || '';
+  document.getElementById('modalGastoNumero').value = g.NUMEROGASTO || '';
+  document.getElementById('modalGastoFecha').value = g.FECHA_STR || hoyISO();
+  document.getElementById('modalGastoValor').value = g.VALORSALIDA || 0;
+  document.getElementById('modalGastoDescripcion').value = g.DESCRIPCIONSALIDA || '';
+  document.getElementById('modalGastoCaja').value = g.CAJA || '';
+  document.getElementById('modalGastoUsuario').value = g.USUARIO || '';
+  document.getElementById('modalGastoTipo').value = g.TIPODEGASTO || '';
+  document.getElementById('modalGasto').classList.remove('hidden');
+}
+
+function cerrarModalGasto() {
+  document.getElementById('modalGasto')?.classList.add('hidden');
+}
+
+async function guardarGasto() {
+  const id = document.getElementById('modalGastoId').value;
+  const body = {
+    numeroGasto: document.getElementById('modalGastoNumero').value.trim(),
+    fecha: document.getElementById('modalGastoFecha').value,
+    valor: Number(document.getElementById('modalGastoValor').value || 0),
+    descripcion: document.getElementById('modalGastoDescripcion').value.trim(),
+    caja: document.getElementById('modalGastoCaja').value,
+    usuario: document.getElementById('modalGastoUsuario').value,
+    tipoGasto: document.getElementById('modalGastoTipo').value
+  };
+  try {
+    if (id) {
+      await api('/gastos/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body) });
+      showMsg('Gasto actualizado', 'ok');
+    } else {
+      await api('/gastos', { method: 'POST', body: JSON.stringify(body) });
+      showMsg('Gasto registrado', 'ok');
+    }
+    cerrarModalGasto();
+    await consultarGastos(gastosOffset);
+  } catch (err) {
+    showMsg('Error guardando gasto: ' + err.message);
+  }
+}
+
+async function eliminarGasto(id) {
+  if (!confirm('¿Eliminar este gasto?')) return;
+  try {
+    await api('/gastos/' + encodeURIComponent(id), { method: 'DELETE' });
+    showMsg('Gasto eliminado', 'ok');
+    await consultarGastos(gastosOffset);
+  } catch (err) {
+    showMsg('Error eliminando gasto: ' + err.message);
+  }
+}
+
+function exportarGastosExcel() {
+  const p = new URLSearchParams();
+  const s = document.getElementById('gastoFiltroSearch')?.value.trim();
+  const fi = document.getElementById('gastoFiltroFechaIni')?.value;
+  const ff = document.getElementById('gastoFiltroFechaFin')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  descargarConAuth(`${API_BASE}/gastos/exportar-excel?${p.toString()}`, 'gastos.xls');
+}
+
+// ==========================================
+// NOTAS DE INVENTARIO
+// ==========================================
+let niFilas = [];
+let niArtSeleccionado = null;
+let niAuxCargado = false;
+let niDebounce = null;
+
+async function mostrarNotasInventario(addToHistory = true) {
+  cambiarVista('notasInventario', addToHistory);
+  if (!niAuxCargado) {
+    try {
+      const res = await api('/notas-inventario/auxiliares');
+      const provSel = document.getElementById('niProveedorCombo');
+      if (provSel) {
+        provSel.innerHTML = (res.proveedores || []).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
+      }
+      niAuxCargado = true;
+    } catch (err) {
+      showMsg('Error cargando auxiliares: ' + err.message);
+    }
+  }
+  await niNuevaNota();
+}
+
+function salirNotasInventario() {
+  mostrarInicio();
+}
+
+async function niNuevaNota() {
+  niFilas = [];
+  niArtSeleccionado = null;
+  document.getElementById('niFecha').value = hoyISO();
+  document.getElementById('niUsuario').value = localStorage.getItem('usuario') || 'ADMINISTRADOR';
+  document.getElementById('niProveedorTxt').value = 'PROVEEDORES VARIOS';
+  await niCambiarModo();
+  niRenderTabla();
+}
+
+async function niCambiarModo() {
+  const modo = document.getElementById('niModo')?.value || 'INGRESO';
+  try {
+    const res = await api(`/notas-inventario/siguiente-numero?modo=${encodeURIComponent(modo)}`);
+    document.getElementById('niNumero').value = res.numero || '';
+  } catch (err) {
+    console.warn('Error siguiente número nota:', err.message);
+  }
+}
+
+function niOnInputCombo(val) {
+  clearTimeout(niDebounce);
+  const box = document.getElementById('niComboSugerencias');
+  if (!val || val.trim().length < 2) {
+    if (box) box.classList.add('hidden');
+    return;
+  }
+  niDebounce = setTimeout(async () => {
+    try {
+      const res = await api('/notas-inventario/buscar-articulo?q=' + encodeURIComponent(val.trim()));
+      const items = res.items || [];
+      if (!box) return;
+      if (items.length === 0) {
+        box.classList.add('hidden');
+        return;
+      }
+      box.innerHTML = items.slice(0, 15).map((it) => `
+        <div class="ni-sug-item" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid #e2e8f0" onclick='niSeleccionarArticulo(${JSON.stringify(it)})'>
+          <strong>${escHtml(it.NOMBRE)}</strong> <small style="color:#64748b">(${escHtml(it.CODIGOA)} | Stock: ${it.EXISTENCIA})</small>
+        </div>
+      `).join('');
+      box.classList.remove('hidden');
+    } catch (_) {}
+  }, 200);
+}
+
+function niOnKeyDownCombo(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    niBuscarArticulo();
+  }
+}
+
+async function niBuscarArticulo() {
+  const q = (document.getElementById('niComboArticulos')?.value || '').trim();
+  if (!q) return;
+  try {
+    const res = await api('/notas-inventario/buscar-articulo?q=' + encodeURIComponent(q));
+    const items = res.items || [];
+    if (items.length === 1) {
+      niSeleccionarArticulo(items[0]);
+    } else if (items.length > 1) {
+      const body = document.getElementById('niModalArtBody');
+      if (body) {
+        body.innerHTML = items.map((it) => `
+          <div style="padding:8px;border-bottom:1px solid #e2e8f0;cursor:pointer;display:flex;justify-content:space-between" onclick='niSeleccionarArticulo(${JSON.stringify(it)});cerrarModalBuscarArtNi();'>
+            <span><strong>${escHtml(it.NOMBRE)}</strong> (${escHtml(it.CODIGOA)})</span>
+            <span>Costo: ${fmtMoneda(it.COMPRA)} | Stock: ${it.EXISTENCIA}</span>
+          </div>
+        `).join('');
+      }
+      document.getElementById('modalBuscarArtNotasInv')?.classList.remove('hidden');
+    } else {
+      showMsg('Artículo no encontrado');
+    }
+  } catch (err) {
+    showMsg('Error buscando artículo: ' + err.message);
+  }
+}
+
+function cerrarModalBuscarArtNi() {
+  document.getElementById('modalBuscarArtNotasInv')?.classList.add('hidden');
+}
+
+function niSeleccionarArticulo(it) {
+  niArtSeleccionado = it;
+  document.getElementById('niComboSugerencias')?.classList.add('hidden');
+  document.getElementById('niComboArticulos').value = it.NOMBRE;
+  document.getElementById('niStcProducto').textContent = it.NOMBRE;
+  document.getElementById('niArtBarras').value = it.BARRAS || it.CODIGOA;
+  document.getElementById('niArtExistencia').value = it.EXISTENCIA || 0;
+  document.getElementById('niArtImpto').value = it.IMPTO || 0;
+  document.getElementById('niArtCostoSinIva').value = it.COMPRA || 0;
+  document.getElementById('niArtPVenta').value = it.VENTA1 || 0;
+  document.getElementById('niArtUbicacion').value = it.UBICA || '';
+  document.getElementById('niArtCantidad').value = 1;
+  niCalcularValoresArticulo();
+  niNextFocus('niArtCantidad');
+}
+
+function niNextFocus(id) {
+  const el = document.getElementById(id);
+  if (el) { el.focus(); if (el.select) el.select(); }
+}
+
+function niCalcularValoresArticulo() {
+  const impto = Number(document.getElementById('niArtImpto')?.value || 0);
+  const costoSin = Number(document.getElementById('niArtCostoSinIva')?.value || 0);
+  const dctoP = Number(document.getElementById('niArtDctoPorc')?.value || 0);
+  const icuiP = Number(document.getElementById('niArtIcuiPorc')?.value || 0);
+  const descVal = costoSin * (dctoP / 100);
+  const neto = costoSin - descVal;
+  const icuiVal = neto * (icuiP / 100);
+  const imptoVal = neto * (impto / 100);
+  const costoCon = neto + imptoVal + icuiVal;
+  document.getElementById('niArtDescVal').value = descVal.toFixed(2);
+  document.getElementById('niArtIcuiVal').value = icuiVal.toFixed(2);
+  document.getElementById('niArtImptoUnit').value = imptoVal.toFixed(2);
+  document.getElementById('niArtCostoConIva').value = costoCon.toFixed(2);
+}
+
+function niAgregarFilaDesdeInputs() {
+  if (!niArtSeleccionado) {
+    showMsg('Seleccione primero un artículo');
+    return;
+  }
+  const cant = Number(document.getElementById('niArtCantidad')?.value || 0);
+  if (cant <= 0) {
+    showMsg('La cantidad debe ser mayor a 0');
+    return;
+  }
+  const costoSin = Number(document.getElementById('niArtCostoSinIva')?.value || 0);
+  const costoCon = Number(document.getElementById('niArtCostoConIva')?.value || 0);
+  const impto = Number(document.getElementById('niArtImpto')?.value || 0);
+  const icui = Number(document.getElementById('niArtIcuiVal')?.value || 0);
+  const porIcui = Number(document.getElementById('niArtIcuiPorc')?.value || 0);
+  const pVenta = Number(document.getElementById('niArtPVenta')?.value || 0);
+
+  niFilas.push({
+    CODIGOA: niArtSeleccionado.CODIGOA,
+    DESCRIPCION: niArtSeleccionado.NOMBRE,
+    CANTIDAD: cant,
+    COSTOSIVA: costoSin,
+    VALOR: costoCon,
+    TOTAL: cant * costoCon,
+    IVA: impto,
+    ICUI: icui,
+    PORICUI: porIcui,
+    VALORVENTA: pVenta,
+    UBICA: document.getElementById('niArtUbicacion')?.value || ''
+  });
+  niRenderTabla();
+  document.getElementById('niComboArticulos').value = '';
+  niNextFocus('niComboArticulos');
+}
+
+function niEliminarFila(idx) {
+  niFilas.splice(idx, 1);
+  niRenderTabla();
+}
+
+function niRenderTabla() {
+  const tb = document.getElementById('niTableBody');
+  let baseEx = 0, base5 = 0, base19 = 0, iva5 = 0, iva19 = 0, totIcui = 0, totGen = 0;
+  if (tb) {
+    tb.innerHTML = niFilas.map((f, i) => {
+      const subSin = f.CANTIDAD * f.COSTOSIVA;
+      if (f.IVA === 5) { base5 += subSin; iva5 += subSin * 0.05; }
+      else if (f.IVA === 19) { base19 += subSin; iva19 += subSin * 0.19; }
+      else { baseEx += subSin; }
+      totIcui += f.CANTIDAD * f.ICUI;
+      totGen += f.TOTAL;
+      return `
+        <tr>
+          <td>${escHtml(f.CODIGOA)}</td>
+          <td>${escHtml(f.DESCRIPCION)}</td>
+          <td style="text-align:right">${fmtNum(f.CANTIDAD)}</td>
+          <td style="text-align:right">${fmtMoneda(f.VALOR)}</td>
+          <td style="text-align:right">${f.IVA}%</td>
+          <td style="text-align:right;font-weight:700">${fmtMoneda(f.TOTAL)}</td>
+          <td style="text-align:center"><button type="button" class="btn btn-danger btn-sm" onclick="niEliminarFila(${i})">✕</button></td>
+        </tr>
+      `;
+    }).join('');
+  }
+  document.getElementById('niItemsCount').textContent = `${niFilas.length} ítems`;
+  document.getElementById('niTotBaseExenta').textContent = fmtMoneda(baseEx);
+  document.getElementById('niTotBase5').textContent = fmtMoneda(base5);
+  document.getElementById('niTotBase19').textContent = fmtMoneda(base19);
+  document.getElementById('niTotIva5').textContent = fmtMoneda(iva5);
+  document.getElementById('niTotIva19').textContent = fmtMoneda(iva19);
+  document.getElementById('niTotIcui').textContent = fmtMoneda(totIcui);
+  document.getElementById('niTotGeneral').textContent = fmtMoneda(totGen);
+  return { baseEx, base5, base19, iva5, iva19, totGen };
+}
+
+async function niGuardar() {
+  if (niFilas.length === 0) {
+    showMsg('Agregue al menos un artículo a la nota');
+    return;
+  }
+  const tots = niRenderTabla();
+  const body = {
+    NUMERO: document.getElementById('niNumero').value.trim(),
+    MODO: document.getElementById('niModo').value,
+    FECHA: document.getElementById('niFecha').value,
+    CAJA: document.getElementById('niCajaLabel')?.textContent || 'SERVIDOR',
+    PROVEEDOR: document.getElementById('niProveedorTxt').value.trim(),
+    USUARIO: document.getElementById('niUsuario').value.trim(),
+    TOTAL: tots.totGen,
+    BASEEXCLU: tots.baseEx,
+    BASE_5: tots.base5,
+    BASE_19: tots.base19,
+    IVA_5: tots.iva5,
+    IVA_19: tots.iva19,
+    TABLA_NOTADEINVENTARIO: niFilas
+  };
+  try {
+    await api('/notas-inventario', { method: 'POST', body: JSON.stringify(body) });
+    showMsg('Nota de inventario guardada con éxito', 'ok');
+    await niNuevaNota();
+  } catch (err) {
+    showMsg('Error guardando nota: ' + err.message);
+  }
+}
+
+function niImprimir() { window.print(); }
+function niEliminar() { niNuevaNota(); }
+
+function abrirConsultaNotasInv() {
+  document.getElementById('modalConsultaNotasInv')?.classList.remove('hidden');
+  cargarConsultaNotasInv();
+}
+
+function cerrarModalConsultaNi() {
+  document.getElementById('modalConsultaNotasInv')?.classList.add('hidden');
+}
+
+async function cargarConsultaNotasInv() {
+  const p = new URLSearchParams();
+  const s = document.getElementById('niConsultaSearch')?.value.trim();
+  const fi = document.getElementById('niConsultaFechaIni')?.value;
+  const ff = document.getElementById('niConsultaFechaFin')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  try {
+    const res = await api('/notas-inventario?' + p.toString());
+    const body = document.getElementById('niModalConsultaBody');
+    if (body) {
+      body.innerHTML = (res.items || []).map((n) => `
+        <tr style="border-bottom:1px solid #e2e8f0">
+          <td style="padding:6px">${escHtml(n.NUMERO)}</td>
+          <td style="padding:6px">${escHtml(n.FECHA_STR)}</td>
+          <td style="padding:6px">${escHtml(n.MODO)}</td>
+          <td style="padding:6px">${escHtml(n.PROVEEDOR)}</td>
+          <td style="padding:6px;text-align:right">${fmtMoneda(n.TOTAL)}</td>
+        </tr>
+      `).join('');
+    }
+  } catch (err) {
+    showMsg('Error consultando notas: ' + err.message);
+  }
+}
+
+// ==========================================
+// CIERRE DE CAJA
+// ==========================================
+let cierreAuxCargado = false;
+
+let _cierreData = {}; // cache datos cierre actual
+
+async function mostrarCierre(addToHistory = true) {
+  cambiarVista('cierre', addToHistory);
+  const fi = document.getElementById('cierreFechaInicial');
+  const ff = document.getElementById('cierreFechaFinal');
+  if (fi && !fi.value) fi.value = hoyISO();
+  if (ff && !ff.value) ff.value = hoyISO();
+  if (!cierreAuxCargado) {
+    try {
+      const [cajasRes, usrRes] = await Promise.all([
+        api('/cierre/cajas').catch(() => []),
+        api('/cierre/usuarios').catch(() => [])
+      ]);
+      const cajas = (Array.isArray(cajasRes) ? cajasRes : []).map((c) => String(c || '').trim()).filter(Boolean);
+      const usuarios = (Array.isArray(usrRes) ? usrRes : []).map((u) => String(u || '').trim()).filter(Boolean);
+      const cSel = document.getElementById('cierreCaja');
+      const uSel = document.getElementById('cierreUsuario');
+      if (cSel) cSel.innerHTML = '<option value="">Todas</option>' + cajas.map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+      if (uSel) uSel.innerHTML = '<option value="">Todos</option>' + usuarios.map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+      cierreAuxCargado = true;
+    } catch (_) {}
+  }
+}
+
+function cerrarDetallecierre() {
+  document.getElementById('cierreDetallePanel').style.display = 'none';
+}
+
+function _cierreVerDetalle(tipo) {
+  const panel = document.getElementById('cierreDetallePanel');
+  const titulo = document.getElementById('cierreDetalleTitulo');
+  const contenido = document.getElementById('cierreDetalleContenido');
+  if (!panel || !contenido) return;
+
+  const d = _cierreData;
+  let label = '';
+  let html = '';
+
+  const fmtFechaCorta = (v) => escHtml(String(v ?? '').split(' ')[0].split('T')[0]);
+
+  const mkTbl = (cols, rows, empty = 'Sin registros para este período') => {
+    if (!rows || rows.length === 0) return `<p style="color:#64748b;text-align:center;padding:20px">${empty}</p>`;
+    const totalCol = cols.find(c => c.isTotal) || cols[cols.length - 1];
+    const total = rows.reduce((s, r) => s + (parseFloat(r[totalCol.key]) || 0), 0);
+    return `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+      <thead style="background:#1e293b;color:#fff"><tr>${cols.map(c => `<th style="padding:7px 10px;text-align:${c.r ? 'right' : 'left'}">${c.label}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((r, i) => `<tr style="background:${i % 2 === 0 ? '#f8fafc' : '#fff'}">
+        ${cols.map(c => `<td style="padding:5px 10px;border-bottom:1px solid #e2e8f0${c.r ? ';text-align:right;font-weight:600;white-space:nowrap' : ''}${c.red ? ';color:#dc2626' : ''}${c.green ? ';color:#059669' : ''}">${c.fmt ? c.fmt(r[c.key]) : escHtml(String(r[c.key] ?? ''))}</td>`).join('')}
+      </tr>`).join('')}</tbody>
+      <tfoot><tr style="background:#0f172a;color:#fff">
+        <td colspan="${cols.length - 1}" style="padding:7px 10px;text-align:right;font-weight:700">TOTAL</td>
+        <td style="padding:7px 10px;text-align:right;font-weight:800;white-space:nowrap">${fmtMoneda(total)}</td>
+      </tr></tfoot>
+    </table></div>`;
+  };
+
+  if (tipo === 'efectivo') {
+    label = 'VENTA DE CONTADO — Detalle';
+    html = mkTbl(
+      [{label:'Factura',key:'NUMERO'},{label:'Fecha',key:'FECHA_T'},{label:'Cliente',key:'VCLIENTE'},{label:'Caja',key:'CAJA'},{label:'Usuario',key:'USUARIO'},{label:'Valor',key:'VALORVENTA',r:true,green:true,fmt:fmtMoneda}],
+      d.ventas_efectivo
+    );
+  } else if (tipo === 'credito') {
+    label = 'VENTA CRÉDITO — Detalle';
+    html = mkTbl(
+      [{label:'Factura',key:'NUMERO'},{label:'Fecha',key:'FECHA_T'},{label:'Cliente',key:'VCLIENTE'},{label:'Caja',key:'CAJA'},{label:'Valor',key:'VALORVENTA',r:true,fmt:fmtMoneda}],
+      d.credito
+    );
+  } else if (tipo === 'devoluciones') {
+    label = 'DEVOLUCIONES — Detalle';
+    html = `<p style="color:#64748b;padding:20px;text-align:center">Consultar tabla DEVOLUCION directamente en Tablas BD.</p>`;
+  } else if (tipo === 'abonos') {
+    label = 'PAGO CRÉDITO EFECTIVO (ABONOS) — Detalle';
+    html = mkTbl(
+      [{label:'Recibo',key:'NUMERO'},{label:'Cliente',key:'CLIENTE'},{label:'Usuario',key:'USUARIO'},{label:'Fecha',key:'FECHA'},{label:'F.Pago',key:'FDEPAGO'},{label:'Valor',key:'VALOR',r:true,green:true,fmt:fmtMoneda}],
+      d.abonos
+    );
+  } else if (tipo === 'otrasformas') {
+    label = 'OTRAS FORMAS DE PAGO — Detalle por forma';
+    html = mkTbl(
+      [{label:'Forma de Pago',key:'FORMA_PAGO'},{label:'Total',key:'TOTAL',r:true,fmt:fmtMoneda}],
+      d.otras_formas_detalle
+    );
+  } else if (tipo === 'gastos') {
+    label = 'GASTOS — Detalle';
+    html = mkTbl(
+      [
+        {label:'Descripción',key:'DESCRIPCIONSALIDA'},
+        {label:'Valor',key:'VALORSALIDA',r:true,red:true,isTotal:true,fmt:fmtMoneda},
+        {label:'Tipo',key:'TIPODEGASTO'},
+        {label:'Fecha',key:'FECHA',fmt:fmtFechaCorta},
+        {label:'Caja',key:'CAJA'},
+        {label:'Usuario',key:'USUARIO'}
+      ],
+      d.gastos
+    );
+  } else if (tipo === 'ubicaciones') {
+    label = 'VENTA POR UBICACIÓN — Detalle';
+    html = mkTbl(
+      [{label:'Ubicación',key:'UBICACION'},{label:'Total',key:'col',r:true,green:true,fmt:fmtMoneda}],
+      d.ubicaciones
+    );
+  }
+
+  titulo.textContent = label;
+  contenido.innerHTML = html;
+  panel.style.display = 'block';
+  panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function consultarCierre() {
+  const fi = document.getElementById('cierreFechaInicial')?.value || hoyISO();
+  const ff = document.getElementById('cierreFechaFinal')?.value || hoyISO();
+  const caja = document.getElementById('cierreCaja')?.value || '';
+  const usuario = document.getElementById('cierreUsuario')?.value || '';
+  const p = new URLSearchParams({ fecha_inicio: fi, fecha_fin: ff });
+  if (caja) p.set('caja', caja);
+  if (usuario) p.set('usuario', usuario);
+  const pBase = new URLSearchParams({ fecha_inicio: fi, fecha_fin: ff });
+
+  cerrarDetallecierre();
+
+  try {
+    const [res, efecD, credH, gastosH, otrasD, abonosH, ubicH] = await Promise.all([
+      api('/cierre/resumen?' + p.toString()),
+      api('/cierre/ventas_efectivo?' + p.toString() + '&detalle=1').catch(() => ({ rows: [] })),
+      api('/cierre/credito_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/gastos_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/otras_formas_detalle?' + p.toString()).catch(() => ({ detalle: [] })),
+      api('/cierre/abonos_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/ubicaciones?' + pBase.toString()).catch(() => ({ ubicaciones: [] })),
+    ]);
+
+    _cierreData = {
+      ventas_efectivo: efecD.rows || [],
+      credito: credH.historial || [],
+      otras_formas_detalle: otrasD.detalle || [],
+      abonos: abonosH.historial || [],
+      gastos: gastosH.historial || [],
+      ubicaciones: ubicH.ubicaciones || [],
+    };
+
+    // Renderizar tabla de filas estilo original
+    const tbody = document.getElementById('cierreFilas');
+    if (tbody) {
+      const filas = [
+        { label: 'VENTA DE CONTADO',                    val: res.venta_contado,  tipo: 'efectivo',    bold: false, red: false, verBtn: true  },
+        { label: 'VENTA CREDITO',                       val: res.venta_credito,  tipo: 'credito',     bold: false, red: false, verBtn: true  },
+        { label: 'DEVOLUCIONES',                        val: res.devoluciones,   tipo: 'devoluciones',bold: false, red: false, verBtn: true  },
+        { label: 'PAGO CREDITO EFECTIVO (ABONOS)',      val: res.abonos,         tipo: 'abonos',      bold: false, red: false, verBtn: true  },
+        { label: 'OTRAS FORMAS DE PAGO',                val: res.otras_formas,   tipo: 'otrasformas', bold: false, red: false, verBtn: true  },
+        { label: 'GASTOS',                              val: res.gastos,         tipo: 'gastos',      bold: false, red: true,  verBtn: true  },
+        { label: 'TOTAL VENTA',                         val: res.total_venta,    tipo: null,          bold: true,  red: false, verBtn: false },
+        { label: 'DESCUENTO',                           val: res.descuento || 0, tipo: null,          bold: false, red: false, verBtn: false },
+        { label: 'TOTAL EFECTIVO',                      val: res.total_efectivo, tipo: null,          bold: true,  red: false, verBtn: false },
+        { label: 'VENTA POR UBICACIÓN',                 val: null,               tipo: 'ubicaciones', bold: false, red: false, verBtn: true  },
+      ];
+
+      tbody.innerHTML = filas.map((f, i) => `
+        <tr style="border-bottom:1px solid #e2e8f0${f.bold ? ';background:#f8fafc' : ''}">
+          <td style="padding:12px 16px;font-size:13px;font-weight:${f.bold ? '700' : '500'};color:${f.red ? '#dc2626' : f.bold ? '#0f172a' : '#374151'}">${f.label}</td>
+          <td style="padding:12px 16px;text-align:right;font-size:${f.bold ? '15' : '14'}px;font-weight:${f.bold ? '800' : '600'};color:${f.red ? '#dc2626' : f.bold ? '#0f172a' : '#1e293b'}">
+            ${f.val !== null ? fmtMoneda(f.val) : '&mdash;'}
+          </td>
+          <td style="padding:12px 16px;text-align:center;width:70px">
+            ${f.verBtn ? `<button class="btn btn-secondary btn-sm" onclick="_cierreVerDetalle('${f.tipo}')" style="padding:4px 10px;font-size:12px">Ver</button>` : ''}
+          </td>
+        </tr>`).join('');
+    }
+
+    document.getElementById('cierreResumenTabla').style.display = 'block';
+
+  } catch (err) {
+    showMsg('Error consultando cierre: ' + err.message);
+  }
+}
+
+// ==========================================
+// TABLAS HFSQL
+// ==========================================
+let tablaCols = [];
+let tablaEditId = null;
+
+function mostrarTablas(addToHistory = true) {
+  cambiarVista('tablas', addToHistory);
+}
+
+async function cargarTabla() {
+  const nombre = document.getElementById('tablaSelect')?.value || 'ARTICULOS';
+  const limit = document.getElementById('limitInput')?.value || 50;
+  const offset = document.getElementById('offsetInput')?.value || 0;
+  try {
+    const res = await api(`/tabla?nombre=${encodeURIComponent(nombre)}&limit=${limit}&offset=${offset}`);
+    const rows = res.rows || [];
+    const area = document.getElementById('tablaArea');
+    if (!area) return;
+    if (rows.length === 0) {
+      area.innerHTML = '<p style="color:#64748b">Sin registros.</p>';
+      return;
+    }
+    tablaCols = Object.keys(rows[0]);
+    area.innerHTML = `
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-size:12px">
+          <thead style="background:#1e293b;color:#fff">
+            <tr>${tablaCols.slice(0, 10).map((c) => `<th style="padding:6px 8px;text-align:left">${escHtml(c)}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${rows.map((r) => `<tr>${tablaCols.slice(0, 10).map((c) => `<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0">${escHtml(r[c])}</td>`).join('')}</tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } catch (err) {
+    showMsg('Error cargando tabla: ' + err.message);
+  }
+}
+
+function nuevoRegistro() {
+  tablaEditId = null;
+  document.getElementById('editCard')?.classList.remove('hidden');
+}
+
+function cerrarEdicion() {
+  document.getElementById('editCard')?.classList.add('hidden');
+}
+
+function guardarEdicion() {
+  cerrarEdicion();
+}
+
+// ==========================================
+// CARTERA / CRÉDITOS Y ABONOS
+// ==========================================
+let carteraModo = 'clientes';
+let carteraCliTabActual = 'facturas';
+let carteraCliCache = null;
+
+function mostrarCartera(addToHistory = true) {
+  cambiarVista('cartera', addToHistory);
+  carteraTab('clientes');
+}
+
+function carteraTab(tab) {
+  carteraModo = tab;
+  document.getElementById('carteraListaPrincipalView')?.classList.remove('hidden');
+  document.getElementById('carteraDetalleClienteView')?.classList.add('hidden');
+  document.getElementById('carteraFiltroEstadoBox')?.classList.toggle('hidden', tab !== 'creditos');
+  document.getElementById('carteraFiltroFechasBox')?.classList.toggle('hidden', tab === 'clientes');
+  consultarCartera();
+}
+
+function carteraLimpiarFiltros() {
+  document.getElementById('carteraSearch').value = '';
+  document.getElementById('carteraFechaIni').value = '';
+  document.getElementById('carteraFechaFin').value = '';
+  consultarCartera();
+}
+
+async function consultarCartera() {
+  const p = new URLSearchParams();
+  const s = document.getElementById('carteraSearch')?.value.trim();
+  const fi = document.getElementById('carteraFechaIni')?.value;
+  const ff = document.getElementById('carteraFechaFin')?.value;
+  const solo = document.getElementById('carteraSoloSaldo')?.checked;
+  const est = document.getElementById('carteraEstado')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  if (solo) p.set('soloSaldo', '1');
+  if (est && est !== 'todos') p.set('estado', est);
+
+  try {
+    const res = await api(`/cartera/${carteraModo}?${p.toString()}`);
+    const items = res.items || [];
+    const cardsBox = document.getElementById('carteraClientesCardsContainer');
+    const tblBox = document.getElementById('carteraTablaContainer');
+    document.getElementById('carteraResumen').textContent = `${items.length} registros encontrados`;
+
+    if (carteraModo === 'clientes') {
+      cardsBox?.classList.remove('hidden');
+      tblBox?.classList.add('hidden');
+      if (cardsBox) {
+        cardsBox.innerHTML = items.map((c) => `
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff;cursor:pointer" onclick="verEstadoCuentaCliente('${escHtml(c.NOMBRE)}','${escHtml(c.NIT_CEDULA)}')">
+            <div style="font-weight:700;color:#0f172a">${escHtml(c.NOMBRE)}</div>
+            <div style="font-size:12px;color:#64748b">NIT: ${escHtml(c.NIT_CEDULA)} | Tel: ${escHtml(c.TELEFONO)}</div>
+            <div style="font-size:16px;font-weight:800;color:#dc2626;margin-top:6px">Saldo: ${fmtMoneda(c.SALDO)}</div>
+          </div>
+        `).join('') || '<div style="color:#64748b">Sin clientes con saldo.</div>';
+      }
+    } else if (carteraModo === 'creditos') {
+      cardsBox?.classList.add('hidden');
+      tblBox?.classList.remove('hidden');
+      document.getElementById('carteraTableHead').innerHTML = '<tr><th>Factura</th><th>Fecha</th><th>Cliente</th><th style="text-align:right">Valor</th><th style="text-align:right">Abono</th><th style="text-align:right">Saldo</th></tr>';
+      document.getElementById('carteraTableBody').innerHTML = items.map((r) => `
+        <tr>
+          <td>${escHtml(r.NUMERO)}</td>
+          <td>${escHtml(r.FECHA_STR)}</td>
+          <td>${escHtml(r.VCLIENTE)}</td>
+          <td style="text-align:right">${fmtMoneda(r.VALORVENTA)}</td>
+          <td style="text-align:right">${fmtMoneda(r.ABONO)}</td>
+          <td style="text-align:right;font-weight:700;color:#dc2626">${fmtMoneda(r.SALDO)}</td>
+        </tr>
+      `).join('');
+    } else {
+      cardsBox?.classList.add('hidden');
+      tblBox?.classList.remove('hidden');
+      document.getElementById('carteraTableHead').innerHTML = '<tr><th>Recibo</th><th>Factura</th><th>Fecha</th><th>Cliente</th><th style="text-align:right">Valor Abono</th><th>Caja</th></tr>';
+      document.getElementById('carteraTableBody').innerHTML = items.map((r) => `
+        <tr>
+          <td>${escHtml(r.NUMERO_ABONO)}</td>
+          <td>${escHtml(r.NUMERO)}</td>
+          <td>${escHtml(r.FECHA_STR)}</td>
+          <td>${escHtml(r.CLIENTE)}</td>
+          <td style="text-align:right;font-weight:700;color:#059669">${fmtMoneda(r.VALOR)}</td>
+          <td>${escHtml(r.CAJA)}</td>
+        </tr>
+      `).join('');
+    }
+  } catch (err) {
+    showMsg('Error consultando cartera: ' + err.message);
+  }
+}
+
+async function verEstadoCuentaCliente(nombre, nit) {
+  try {
+    const res = await api(`/cartera/estado-cuenta?cliente=${encodeURIComponent(nombre)}&nit=${encodeURIComponent(nit)}`);
+    carteraCliCache = res;
+    document.getElementById('carteraListaPrincipalView')?.classList.add('hidden');
+    document.getElementById('carteraDetalleClienteView')?.classList.remove('hidden');
+    const c = res.cliente || {};
+    document.getElementById('carteraClienteInfoCard').innerHTML = `
+      <h3 style="margin:0">${escHtml(c.NOMBRE)}</h3>
+      <div>NIT: ${escHtml(c.NIT_CEDULA)} | Tel: ${escHtml(c.TELEFONO)} | Saldo Actual: <strong style="color:#dc2626">${fmtMoneda(c.SALDO)}</strong></div>
+    `;
+    carteraCliTab('facturas');
+  } catch (err) {
+    showMsg('Error cargando estado de cuenta: ' + err.message);
+  }
+}
+
+function carteraVolverAListaClientes() {
+  document.getElementById('carteraDetalleClienteView')?.classList.add('hidden');
+  document.getElementById('carteraListaPrincipalView')?.classList.remove('hidden');
+}
+
+function carteraCliTab(tab) {
+  carteraCliTabActual = tab;
+  if (!carteraCliCache) return;
+  const fBox = document.getElementById('carteraCliFacturasContainer');
+  const aBox = document.getElementById('carteraCliAbonosContainer');
+  fBox?.classList.toggle('hidden', tab !== 'facturas');
+  aBox?.classList.toggle('hidden', tab !== 'abonos');
+  if (tab === 'facturas' && fBox) {
+    fBox.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr><th>Factura</th><th>Fecha</th><th style="text-align:right">Total</th><th style="text-align:right">Saldo</th></tr></thead>
+      <tbody>${(carteraCliCache.facturas || []).map((f) => `<tr><td>${escHtml(f.NUMERO)}</td><td>${escHtml(f.FECHA_STR)}</td><td style="text-align:right">${fmtMoneda(f.VALORVENTA)}</td><td style="text-align:right">${fmtMoneda(f.SALDO)}</td></tr>`).join('')}</tbody>
+    </table>`;
+  } else if (tab === 'abonos' && aBox) {
+    aBox.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr><th>Recibo</th><th>Factura</th><th>Fecha</th><th style="text-align:right">Valor</th></tr></thead>
+      <tbody>${(carteraCliCache.abonos || []).map((a) => `<tr><td>${escHtml(a.NUMERO_ABONO)}</td><td>${escHtml(a.NUMERO)}</td><td>${escHtml(a.FECHA_STR)}</td><td style="text-align:right">${fmtMoneda(a.VALOR)}</td></tr>`).join('')}</tbody>
+    </table>`;
+  }
+}
+
+// ==========================================
+// FACTURAS Y VENTAS
+// ==========================================
+let facModo = 'facturas';
+let facAuxCargado = false;
+
+async function mostrarFacturas(addToHistory = true) {
+  cambiarVista('facturas', addToHistory);
+  if (!facAuxCargado) {
+    try {
+      const res = await api('/facturas/auxiliares');
+      document.getElementById('facCaja').innerHTML = '<option value="">-- Todas --</option>' + (res.cajas || []).map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+      document.getElementById('facUsuario').innerHTML = '<option value="">-- Todos --</option>' + (res.usuarios || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+      facAuxCargado = true;
+    } catch (_) {}
+  }
+  consultarFacturas();
+}
+
+function facTab(tab) {
+  facModo = tab;
+  consultarFacturas();
+}
+
+function facLimpiarFiltros() {
+  document.getElementById('facSearch').value = '';
+  document.getElementById('facFechaIni').value = '';
+  document.getElementById('facFechaFin').value = '';
+  document.getElementById('facCaja').value = '';
+  document.getElementById('facUsuario').value = '';
+  consultarFacturas();
+}
+
+async function consultarFacturas() {
+  const p = new URLSearchParams();
+  const s = document.getElementById('facSearch')?.value.trim();
+  const fi = document.getElementById('facFechaIni')?.value;
+  const ff = document.getElementById('facFechaFin')?.value;
+  const c = document.getElementById('facCaja')?.value;
+  const u = document.getElementById('facUsuario')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  if (c) p.set('caja', c);
+  if (u) p.set('usuario', u);
+
+  try {
+    const endpoint = facModo === 'por-usuario' ? '/facturas/por-usuario' : '/facturas';
+    const res = await api(endpoint + '?' + p.toString());
+    const items = res.items || [];
+    document.getElementById('facResumen').textContent = `${items.length} registros`;
+    const head = document.getElementById('facTableHead');
+    const body = document.getElementById('facTableBody');
+
+    if (facModo === 'por-usuario') {
+      head.innerHTML = '<tr><th>Usuario</th><th>Caja</th><th style="text-align:right">Facturas</th><th style="text-align:right">Total Venta</th><th style="text-align:right">Promedio</th></tr>';
+      body.innerHTML = items.map((r) => `
+        <tr>
+          <td>${escHtml(r.USUARIO)}</td>
+          <td>${escHtml(r.CAJA)}</td>
+          <td style="text-align:right">${r.CANT_FACTURAS}</td>
+          <td style="text-align:right;font-weight:700">${fmtMoneda(r.TOTAL_VENTA)}</td>
+          <td style="text-align:right">${fmtMoneda(r.PROMEDIO)}</td>
+        </tr>
+      `).join('');
+    } else {
+      head.innerHTML = '<tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Pago</th><th>Caja</th><th style="text-align:right">Total</th><th style="text-align:center">Ver</th></tr>';
+      body.innerHTML = items.map((r) => `
+        <tr>
+          <td><strong>${escHtml(r.NUMERO)}</strong></td>
+          <td>${escHtml(r.FECHA_STR)} ${escHtml(r.HORA_STR)}</td>
+          <td>${escHtml(r.VCLIENTE)}</td>
+          <td>${escHtml(r.FPAGOEFECTIVO)}</td>
+          <td>${escHtml(r.CAJA)}</td>
+          <td style="text-align:right;font-weight:700">${fmtMoneda(r.VALORVENTA)}</td>
+          <td style="text-align:center"><button type="button" class="btn btn-primary btn-sm" onclick="verDetalleFactura('${escHtml(r.NUMERO)}')">👁️</button></td>
+        </tr>
+      `).join('');
+    }
+  } catch (err) {
+    showMsg('Error consultando facturas: ' + err.message);
+  }
+}
+
+async function verDetalleFactura(numero) {
+  try {
+    const res = await api('/facturas/' + encodeURIComponent(numero));
+    const cab = res.cabecera || {};
+    document.getElementById('facDetalleTitle').textContent = `Factura ${numero}`;
+    document.getElementById('facDetalleCabecera').innerHTML = `
+      <strong>Cliente:</strong> ${escHtml(cab.VCLIENTE)} | <strong>Fecha:</strong> ${cab.FECHA_T ? String(cab.FECHA_T).substring(0, 10) : ''} | <strong>Total:</strong> ${fmtMoneda(cab.VALORVENTA)}
+    `;
+    document.getElementById('facDetalleBody').innerHTML = (res.detalle || []).map((d) => `
+      <tr>
+        <td>${escHtml(d.DESCRIPCION)}</td>
+        <td style="text-align:right">${fmtNum(d.VCANTIDAD)}</td>
+        <td style="text-align:right">${fmtMoneda(d.VVALOR)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(d.TOTAL)}</td>
+        <td style="text-align:center">${d.TIPOIVA || 0}%</td>
+        <td>${escHtml(d.UBICACION)}</td>
+      </tr>
+    `).join('');
+    document.getElementById('modalDetalleFactura')?.classList.remove('hidden');
+  } catch (err) {
+    showMsg('Error cargando detalle factura: ' + err.message);
+  }
+}
+
+function cerrarDetalleFactura() {
+  document.getElementById('modalDetalleFactura')?.classList.add('hidden');
+}
+
+function cerrarDetalle() {
+  document.getElementById('detalleModal')?.classList.add('hidden');
+}
+
+// ==========================================
+// COMPRAS POR PROVEEDOR
+// ==========================================
+let cpCache = { resumen: [], notas: [] };
+let cpModoTab = 'resumen';
+
+function mostrarComprasProveedor(addToHistory = true) {
+  cambiarVista('comprasProveedor', addToHistory);
+  consultarComprasProveedor();
+}
+
+function cpLimpiarFiltros() {
+  document.getElementById('cpProveedor').value = '';
+  document.getElementById('cpFechaIni').value = '';
+  document.getElementById('cpFechaFin').value = '';
+  consultarComprasProveedor();
+}
+
+async function consultarComprasProveedor() {
+  const p = new URLSearchParams();
+  const prov = document.getElementById('cpProveedor')?.value.trim();
+  const modo = document.getElementById('cpModo')?.value;
+  const fi = document.getElementById('cpFechaIni')?.value;
+  const ff = document.getElementById('cpFechaFin')?.value;
+  if (prov) p.set('proveedor', prov);
+  if (modo) p.set('modo', modo);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+
+  try {
+    const res = await api('/compras-proveedor?' + p.toString());
+    cpCache = res;
+    cpTab(cpModoTab);
+  } catch (err) {
+    showMsg('Error consultando compras por proveedor: ' + err.message);
+  }
+}
+
+function cpTab(tab) {
+  cpModoTab = tab;
+  const head = document.getElementById('cpTableHead');
+  const body = document.getElementById('cpTableBody');
+  if (!head || !body) return;
+
+  if (tab === 'resumen') {
+    const list = cpCache.resumen || [];
+    document.getElementById('cpResumen').textContent = `${list.length} proveedores`;
+    head.innerHTML = '<tr><th>Proveedor</th><th style="text-align:right">Notas</th><th style="text-align:right">Base Exenta</th><th style="text-align:right">IVA</th><th style="text-align:right">Total Compras</th></tr>';
+    body.innerHTML = list.map((r) => `
+      <tr>
+        <td><strong>${escHtml(r.PROVEEDOR)}</strong></td>
+        <td style="text-align:right">${r.CANT_NOTAS}</td>
+        <td style="text-align:right">${fmtMoneda(r.BASE_EXENTA)}</td>
+        <td style="text-align:right">${fmtMoneda(r.IVA_5 + r.IVA_19)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(r.TOTAL_COMPRAS)}</td>
+      </tr>
+    `).join('');
+  } else {
+    const list = cpCache.notas || [];
+    document.getElementById('cpResumen').textContent = `${list.length} notas`;
+    head.innerHTML = '<tr><th>Número</th><th>Fecha</th><th>Modo</th><th>Proveedor</th><th style="text-align:right">Total</th></tr>';
+    body.innerHTML = list.map((n) => `
+      <tr>
+        <td>${escHtml(n.NUMERO)}</td>
+        <td>${escHtml(n.FECHA_STR)}</td>
+        <td>${escHtml(n.MODO)}</td>
+        <td>${escHtml(n.PROVEEDOR)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(n.TOTAL)}</td>
+      </tr>
+    `).join('');
+  }
+}
+
+// ==========================================
+// AUDITORÍA / ELIMINADOS
+// ==========================================
+let audAuxCargado = false;
+
+async function mostrarAuditoria(addToHistory = true) {
+  cambiarVista('auditoria', addToHistory);
+  if (!audAuxCargado) {
+    try {
+      const res = await api('/auditoria/auxiliares');
+      document.getElementById('audUsuario').innerHTML = '<option value="">-- Todos --</option>' + (res.usuarios || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+      document.getElementById('audCaja').innerHTML = '<option value="">-- Todas --</option>' + (res.cajas || []).map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+      audAuxCargado = true;
+    } catch (_) {}
+  }
+  consultarAuditoria();
+}
+
+function audLimpiarFiltros() {
+  document.getElementById('audSearch').value = '';
+  document.getElementById('audFechaIni').value = '';
+  document.getElementById('audFechaFin').value = '';
+  document.getElementById('audUsuario').value = '';
+  document.getElementById('audCaja').value = '';
+  consultarAuditoria();
+}
+
+async function consultarAuditoria() {
+  const p = new URLSearchParams();
+  const s = document.getElementById('audSearch')?.value.trim();
+  const fi = document.getElementById('audFechaIni')?.value;
+  const ff = document.getElementById('audFechaFin')?.value;
+  const u = document.getElementById('audUsuario')?.value;
+  const c = document.getElementById('audCaja')?.value;
+  if (s) p.set('search', s);
+  if (fi) p.set('fechaInicio', fi);
+  if (ff) p.set('fechaFin', ff);
+  if (u) p.set('usuario', u);
+  if (c) p.set('caja', c);
+
+  try {
+    const res = await api('/auditoria/eliminados?' + p.toString());
+    const items = res.items || [];
+    document.getElementById('audResumen').textContent = `${items.length} ítems eliminados`;
+    document.getElementById('audTableBody').innerHTML = items.map((r) => `
+      <tr>
+        <td>${escHtml(r.FECHA_STR)}</td>
+        <td>${escHtml(r.HORA_STR)}</td>
+        <td>${escHtml(r.V_N_FACTURA)}</td>
+        <td>${escHtml(r.DESCRIPCION)}</td>
+        <td style="text-align:right">${fmtNum(r.VCANTIDAD)}</td>
+        <td style="text-align:right">${fmtMoneda(r.VVALOR)}</td>
+        <td style="text-align:right;font-weight:700">${fmtMoneda(r.TOTAL)}</td>
+        <td>${escHtml(r.V_CLIENTE)}</td>
+        <td>${escHtml(r.V_USUARIO)}</td>
+        <td>${escHtml(r.V_CAJA)}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="10" style="text-align:center;padding:14px">Sin registros de auditoría.</td></tr>';
+  } catch (err) {
+    showMsg('Error consultando auditoría: ' + err.message);
+  }
+}
+
+// ==========================================
+// PWA: SERVICE WORKER E INSTALACIÓN
+// ==========================================
+let _deferredInstallPrompt = null;
+
+function _actualizarBotonesPwa(visible) {
+  ['btnInstalarPwaTopbar', 'btnInstalarPwaLogin'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', !visible);
+  });
+}
+
+async function instalarPwa() {
+  if (!_deferredInstallPrompt) return;
+  _deferredInstallPrompt.prompt();
+  try {
+    const choice = await _deferredInstallPrompt.userChoice;
+    if (choice && choice.outcome === 'accepted') {
+      _actualizarBotonesPwa(false);
+    }
+  } catch (_) {}
+  _deferredInstallPrompt = null;
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _deferredInstallPrompt = e;
+  _actualizarBotonesPwa(true);
+});
+
+window.addEventListener('appinstalled', () => {
+  _deferredInstallPrompt = null;
+  _actualizarBotonesPwa(false);
+  showMsg('ConectorWeb instalado correctamente en el dispositivo', 'ok');
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch((err) => {
+      console.warn('Error registrando Service Worker:', err.message);
+    });
+  });
+}
+
+// ==========================================
+// MODO OSCURO Y ESCÁNER DE CÓDIGO DE BARRAS
+// ==========================================
+function aplicarDarkMode(activo) {
+  document.body.classList.toggle('dark-mode', activo);
+  const icon = document.getElementById('darkModeIcon');
+  if (icon) icon.textContent = activo ? '☀️' : '🌙';
+}
+
+function toggleDarkMode() {
+  const nuevo = !document.body.classList.contains('dark-mode');
+  localStorage.setItem('temaOscuro', nuevo ? '1' : '0');
+  aplicarDarkMode(nuevo);
+}
+
+let _scanStream = null;
+let _scanTimer = null;
+let _html5Qr = null;
+let _scanTargetId = null;
+let _scanOnDetected = null;
+
+function _onCodigoEscaneado(codigo) {
+  const clean = String(codigo || '').trim();
+  if (!clean) return;
+  const inp = _scanTargetId ? document.getElementById(_scanTargetId) : null;
+  if (inp) {
+    inp.value = clean;
+    inp.focus();
+  }
+  const cb = _scanOnDetected;
+  cerrarEscanerCamara();
+  if (typeof cb === 'function') cb(clean);
+}
+
+async function abrirEscanerCamara(targetInputId, onDetected) {
+  _scanTargetId = targetInputId;
+  _scanOnDetected = onDetected || null;
+  const modal = document.getElementById('modalEscanerCamara');
+  const statusEl = document.getElementById('escanerStatus');
+  const videoEl = document.getElementById('escanerVideo');
+  const html5Box = document.getElementById('escanerHtml5Box');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  if (statusEl) statusEl.textContent = 'Iniciando cámara...';
+  if (html5Box) html5Box.innerHTML = '';
+
+  // Camino 1: BarcodeDetector nativo (Chrome Android / Edge)
+  if ('BarcodeDetector' in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      videoEl.style.display = 'block';
+      _scanStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false
+      });
+      videoEl.srcObject = _scanStream;
+      await videoEl.play();
+      if (statusEl) statusEl.textContent = 'Apunta la cámara al código de barras...';
+      const detector = new window.BarcodeDetector({
+        formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code']
+      });
+      _scanTimer = setInterval(async () => {
+        if (!videoEl || videoEl.readyState < 2) return;
+        try {
+          const codes = await detector.detect(videoEl);
+          if (codes && codes.length > 0 && codes[0].rawValue) {
+            _onCodigoEscaneado(codes[0].rawValue);
+          }
+        } catch (_) {}
+      }, 220);
+      return;
+    } catch (err) {
+      // Si falla BarcodeDetector o permisos, intentar fallback o mostrar error
+      cerrarEscanerCamara(true);
+    }
+  }
+
+  // Camino 2: Fallback con html5-qrcode
+  try {
+    videoEl.style.display = 'none';
+    if (!window.Html5Qrcode) {
+      if (statusEl) statusEl.textContent = 'Cargando lector...';
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+    _html5Qr = new window.Html5Qrcode('escanerHtml5Box');
+    if (statusEl) statusEl.textContent = 'Apunta la cámara al código de barras...';
+    await _html5Qr.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 250, height: 140 } },
+      (decodedText) => _onCodigoEscaneado(decodedText),
+      () => {}
+    );
+  } catch (err) {
+    if (statusEl) statusEl.textContent = 'No se pudo abrir la cámara. Verifica permisos o usa HTTPS.';
+  }
+}
+
+function cerrarEscanerCamara(keepModalOpen = false) {
+  if (_scanTimer) {
+    clearInterval(_scanTimer);
+    _scanTimer = null;
+  }
+  if (_scanStream) {
+    _scanStream.getTracks().forEach((t) => t.stop());
+    _scanStream = null;
+  }
+  const videoEl = document.getElementById('escanerVideo');
+  if (videoEl) videoEl.srcObject = null;
+  if (_html5Qr) {
+    try { _html5Qr.stop().then(() => _html5Qr.clear()).catch(() => {}); } catch (_) {}
+    _html5Qr = null;
+  }
+  if (!keepModalOpen) {
+    document.getElementById('modalEscanerCamara')?.classList.add('hidden');
+  }
+}
+
+// ==========================================
+// INICIALIZACIÓN
+// ==========================================
+document.addEventListener('DOMContentLoaded', () => {
+  // Capturar credenciales si viene redirigido desde el portal central
+  const urlParams = new URLSearchParams(window.location.search);
+  const qToken = urlParams.get('auth_token');
+  if (qToken) {
+    localStorage.setItem('token', qToken);
+    localStorage.setItem('usuario', urlParams.get('usr') || 'Usuario');
+    localStorage.setItem('empresaId', urlParams.get('emp') || 'default');
+    localStorage.setItem('empresaNombre', urlParams.get('emp_nom') || 'Empresa');
+    // Limpiar la URL del navegador sin recargar
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  aplicarDarkMode(localStorage.getItem('temaOscuro') === '1');
+  setAuthUI();
+  const loginForm = document.getElementById('loginForm');
+  if (loginForm) {
+    loginForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      login();
+    });
+  }
+  verificarEstadoDbLogin();
+  cargarListaEmpresasLogin();
+  if (localStorage.getItem('token')) {
+    mostrarInicio(false);
+  }
+});

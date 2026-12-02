@@ -1,0 +1,121 @@
+const odbc = require('odbc');
+const fs = require('fs');
+const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
+
+// Almacén de contexto asíncrono para que cada petición HTTP use su propia empresa
+// sin riesgo de mezclarse entre peticiones concurrentes
+const asyncLocalStorage = new AsyncLocalStorage();
+
+// Mapa de conexiones activas por ID de empresa
+const connectionPools = {};
+const EMPRESAS_PATH = path.resolve(__dirname, '../../empresas.json');
+
+function runWithEmpresaContext(empresaId, fn) {
+  const emp = String(empresaId || 'default').trim();
+  return asyncLocalStorage.run(emp, fn);
+}
+
+function getEmpresasMap() {
+  if (!fs.existsSync(EMPRESAS_PATH)) return {};
+  try {
+    const list = JSON.parse(fs.readFileSync(EMPRESAS_PATH, 'utf8'));
+    const map = {};
+    (list || []).forEach(e => {
+      if (e.id) map[e.id] = e;
+    });
+    return map;
+  } catch (_) {
+    return {};
+  }
+}
+
+function resolveConnectionString(empresaId) {
+  const map = getEmpresasMap();
+  const emp = map[empresaId];
+
+  // 1. Si la empresa tiene su propia cadena ODBC completa configurada
+  if (emp && emp.odbc && emp.odbc.trim()) {
+    return emp.odbc.trim();
+  }
+
+  // 2. Si tiene configurada la propiedad database específica
+  const defaultOdbc = process.env.ODBC_CONNECTION_STRING || '';
+  if (emp && emp.database && emp.database.trim()) {
+    if (/Database=[^;]+/i.test(defaultOdbc)) {
+      return defaultOdbc.replace(/Database=[^;]+/i, `Database=${emp.database.trim()}`);
+    } else {
+      return defaultOdbc.replace(/;?\s*$/, `;Database=${emp.database.trim()}`);
+    }
+  }
+
+  // 3. Fallback a la conexión por defecto en .env
+  return defaultOdbc;
+}
+
+async function getConnection(empresaId = 'default') {
+  const key = String(empresaId || 'default').trim();
+  
+  if (!connectionPools[key]) {
+    const connStr = resolveConnectionString(key);
+    console.log(`[HFSQL] Creando conexión ODBC para empresa [${key}]: ${connStr.replace(/PWD=[^;]+/i, 'PWD=***')}`);
+    connectionPools[key] = new Promise((resolve, reject) => {
+      odbc.connect(connStr, (err, connection) => {
+        if (err) {
+          delete connectionPools[key];
+          console.error(`[HFSQL] Error conectando a [${key}]:`, err.message);
+          return reject(err);
+        }
+        resolve(connection);
+      });
+    });
+  }
+  return connectionPools[key];
+}
+
+// Ejecuta una consulta sobre la base de datos de la empresa correspondiente
+async function query(sqlText, params = [], empresaId = null) {
+  let emp = empresaId;
+  let sqlParams = params;
+  if (typeof params === 'string') {
+    emp = params;
+    sqlParams = [];
+  }
+  
+  // Si no se pasó explícito en la llamada, tomarlo del contexto de la petición actual
+  if (!emp) {
+    emp = asyncLocalStorage.getStore() || 'default';
+  }
+
+  const connection = await getConnection(emp);
+  return await new Promise((resolve, reject) => {
+    connection.query(sqlText, sqlParams, (err, result) => {
+      if (err) return reject(err);
+      resolve(Array.isArray(result) ? result : (result && result.rows) || []);
+    });
+  });
+}
+
+// Verifica la conexión ODBC de una empresa o la principal
+async function ping(empresaId = 'default') {
+  await getConnection(empresaId);
+  return true;
+}
+
+// Resetea una conexión o todas
+function resetConnection(empresaId) {
+  if (empresaId && connectionPools[empresaId]) {
+    delete connectionPools[empresaId];
+  } else {
+    Object.keys(connectionPools).forEach(k => delete connectionPools[k]);
+  }
+}
+
+module.exports = {
+  query,
+  ping,
+  resetConnection,
+  resolveConnectionString,
+  runWithEmpresaContext,
+  getEmpresasMap
+};
