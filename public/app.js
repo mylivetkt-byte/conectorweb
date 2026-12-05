@@ -382,10 +382,21 @@ async function mostrarConfig(addToHistory = true) {
   }
 }
 
+function _renderCajaInputRow(nombre = '', odbc = '') {
+  return `
+    <div class="caja-row" style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+      <input type="text" class="cfg-caja-nom" value="${escHtml(nombre)}" placeholder="Ej: CAJA 1" style="width:110px;padding:5px 7px;border:1px solid #cbd5e1;border-radius:5px;font-size:11px;font-weight:700;color:#1e293b" />
+      <input type="text" class="cfg-caja-odbc" value="${escHtml(odbc)}" placeholder="DRIVER={HFSQL};Server Name=192.168.1.10;Server Port=4900;Database=BD1;UID=admin;PWD=1234" style="flex:1;padding:5px 7px;border:1px solid #cbd5e1;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" />
+      <button type="button" class="btn btn-sm" style="font-size:10px;padding:4px 8px;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;border-radius:4px;cursor:pointer;font-weight:600;white-space:nowrap" onclick="probarUnaCaja(this)">⚡ Probar</button>
+      <button type="button" class="btn btn-danger btn-sm" style="padding:3px 8px;font-size:10px" onclick="this.closest('.caja-row').remove()" title="Eliminar caja">✕</button>
+    </div>
+  `;
+}
+
 function _renderEmpresaCardInner(e = {}) {
-  const cajasTxt = Array.isArray(e.cajasOdbc)
-    ? e.cajasOdbc.map(c => `${c.nombre}=${c.odbc}`).join('\n')
-    : '';
+  const cajas = Array.isArray(e.cajasOdbc) ? e.cajasOdbc : [];
+  const cajasRowsHtml = cajas.map(c => _renderCajaInputRow(c.nombre, c.odbc)).join('');
+
   return `
     <td colspan="5" style="padding:10px 8px;border-bottom:2px solid #cbd5e1">
       <div class="emp-card-grid-top">
@@ -407,7 +418,7 @@ function _renderEmpresaCardInner(e = {}) {
       </div>
       <div class="emp-card-grid-bot">
         <div>
-          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">BASE DE DATOS</label>
+          <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">BASE DE DATOS PRINCIPAL</label>
           <input type="text" class="cfg-emp-db" value="${escHtml(e.database || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:12px" placeholder="${escHtml(e.dbPlaceholder || 'Ej: ELECTRONICA')}" />
         </div>
         <div>
@@ -415,9 +426,22 @@ function _renderEmpresaCardInner(e = {}) {
           <input type="text" class="cfg-emp-odbc" value="${escHtml(e.odbc || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" placeholder="DRIVER={HFSQL};Server Name=...;Server Port=4900;Database=...;UID=admin;PWD=..." />
         </div>
       </div>
-      <div style="margin-top:8px">
-        <label style="font-size:10px;color:#7c3aed;font-weight:600;display:block;margin-bottom:2px">🖥️ CAJAS CON BD SEPARADA (opcional, 1 por línea: NOMBRE=CADENA_ODBC)</label>
-        <textarea class="cfg-emp-cajas" rows="2" style="width:100%;padding:5px 7px;border:1px solid #ddd6fe;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" placeholder="CAJA 1=DRIVER={HFSQL};Server Name=192.168.1.10;Server Port=4900;Database=BD1;UID=admin;PWD=1234">${escHtml(cajasTxt)}</textarea>
+
+      <!-- Sección de Cajas con BD Separada -->
+      <div style="margin-top:10px;background:#f8fafc;padding:10px;border:1px solid #e2e8f0;border-radius:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <label style="font-size:11px;color:#6b21a8;font-weight:700;margin:0">🖥️ CAJAS CON BD SEPARADA (Cada caja con su casilla de conexión)</label>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn btn-sm" style="font-size:10px;padding:3px 10px;background:#f3e8ff;color:#6b21a8;border:1px solid #c084fc;border-radius:4px;cursor:pointer;font-weight:600" onclick="agregarFilaCaja(this)">➕ Agregar Caja</button>
+            <button type="button" class="btn btn-sm" style="font-size:10px;padding:3px 10px;background:#7c3aed;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:600" onclick="probarConexionCajas(this)">⚡ Probar Todas las Cajas</button>
+          </div>
+        </div>
+
+        <div class="cfg-cajas-list">
+          ${cajasRowsHtml}
+        </div>
+
+        <div class="cfg-emp-cajas-res" style="margin-top:4px;font-size:11px"></div>
       </div>
     </td>`;
 }
@@ -465,6 +489,100 @@ function agregarFilaEmpresaConfig() {
   tb.appendChild(tr);
 }
 
+function agregarFilaCaja(btn) {
+  const container = btn.closest('div').parentElement;
+  const list = container.querySelector('.cfg-cajas-list');
+  if (!list) return;
+  const count = list.querySelectorAll('.caja-row').length + 1;
+  const div = document.createElement('div');
+  div.innerHTML = _renderCajaInputRow(`CAJA ${count}`, '');
+  list.appendChild(div.firstElementChild);
+}
+
+async function probarUnaCaja(btn) {
+  const row = btn.closest('.caja-row');
+  const nom = row.querySelector('.cfg-caja-nom')?.value.trim() || 'Caja';
+  const odbc = row.querySelector('.cfg-caja-odbc')?.value.trim();
+
+  if (!odbc) {
+    showMsg('Ingrese la cadena ODBC de la caja antes de probar', 'error');
+    return;
+  }
+
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = 'Probando...';
+
+  try {
+    const res = await api('/config/probar-cajas', {
+      method: 'POST',
+      body: JSON.stringify({ cajas: [{ nombre: nom, odbc }] })
+    });
+
+    const result = (res.resultados && res.resultados[0]) || {};
+    if (result.ok) {
+      showMsg(`✅ ${nom}: Conexión a HFSQL exitosa`, 'ok');
+    } else {
+      showMsg(`❌ ${nom}: ${result.error || 'Falló la conexión'}`, 'error');
+    }
+  } catch (err) {
+    showMsg(`Error probando ${nom}: ${err.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+async function probarConexionCajas(btn) {
+  const container = btn.closest('div').parentElement;
+  const list = container.querySelector('.cfg-cajas-list');
+  const resDiv = container.querySelector('.cfg-emp-cajas-res');
+  if (!list || !resDiv) return;
+
+  const rows = list.querySelectorAll('.caja-row');
+  const cajas = [];
+  rows.forEach(r => {
+    const nombre = r.querySelector('.cfg-caja-nom')?.value.trim();
+    const odbc = r.querySelector('.cfg-caja-odbc')?.value.trim();
+    if (nombre && odbc) cajas.push({ nombre, odbc });
+  });
+
+  if (cajas.length === 0) {
+    resDiv.innerHTML = '<span style="color:#d97706;font-weight:600">⚠️ Agregue al menos una caja con su Nombre y Cadena ODBC</span>';
+    return;
+  }
+
+  btn.disabled = true;
+  const txtOrig = btn.textContent;
+  btn.textContent = 'Probando...';
+  resDiv.innerHTML = '<span style="color:#64748b">⏳ Conectando y probando cada caja...</span>';
+
+  try {
+    const res = await api('/config/probar-cajas', {
+      method: 'POST',
+      body: JSON.stringify({ cajas })
+    });
+
+    if (res.ok && Array.isArray(res.resultados)) {
+      const htmls = res.resultados.map(r => {
+        if (r.ok) {
+          return `<div style="color:#059669;font-weight:600;margin-top:3px;padding:3px 6px;background:#ecfdf5;border-radius:4px;border:1px solid #a7f3d0">✅ <strong>${escHtml(r.nombre)}</strong>: ${escHtml(r.mensaje || 'Conexión exitosa')}</div>`;
+        } else {
+          return `<div style="color:#dc2626;font-weight:600;margin-top:3px;padding:3px 6px;background:#fef2f2;border-radius:4px;border:1px solid #fecaca">❌ <strong>${escHtml(r.nombre)}</strong>: Error (${escHtml(r.error)})</div>`;
+        }
+      });
+      resDiv.innerHTML = htmls.join('');
+    } else {
+      resDiv.innerHTML = `<span style="color:#dc2626">Error: ${escHtml(res.error || 'No se pudo validar')}</span>`;
+    }
+  } catch (err) {
+    resDiv.innerHTML = `<span style="color:#dc2626">Error al probar cajas: ${escHtml(err.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = txtOrig;
+  }
+}
+
 async function guardarEmpresasConfig() {
   const tb = document.getElementById('configEmpresasBody');
   const msgEl = document.getElementById('configEmpresasMsg');
@@ -477,17 +595,17 @@ async function guardarEmpresasConfig() {
     const db = tr.querySelector('.cfg-emp-db')?.value.trim();
     const odbcVal = tr.querySelector('.cfg-emp-odbc')?.value.trim();
     const urlVal = tr.querySelector('.cfg-emp-url')?.value.trim();
-    const cajasRaw = tr.querySelector('.cfg-emp-cajas')?.value || '';
-    const cajasOdbc = cajasRaw
-      .split(/\r?\n/)
-      .map(line => line.trim())
-      .filter(Boolean)
-      .map(line => {
-        const idx = line.indexOf('=');
-        if (idx <= 0) return null;
-        return { nombre: line.slice(0, idx).trim(), odbc: line.slice(idx + 1).trim() };
-      })
-      .filter(c => c && c.nombre && c.odbc);
+
+    const cajaRows = tr.querySelectorAll('.caja-row');
+    const cajasOdbc = [];
+    cajaRows.forEach(cRow => {
+      const nomCaja = cRow.querySelector('.cfg-caja-nom')?.value.trim();
+      const odbcCaja = cRow.querySelector('.cfg-caja-odbc')?.value.trim();
+      if (nomCaja && odbcCaja) {
+        cajasOdbc.push({ nombre: nomCaja, odbc: odbcCaja });
+      }
+    });
+
     if (id && nombre) {
       const obj = { id, nombre, database: db, odbc: odbcVal, url: urlVal, activo: true };
       if (cajasOdbc.length > 0) obj.cajasOdbc = cajasOdbc;

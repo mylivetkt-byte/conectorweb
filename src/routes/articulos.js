@@ -1,6 +1,21 @@
 const express = require('express');
-const { query } = require('../db/hfsql');
+const { query, queryWithOdbc, getCajasOdbcForEmpresa } = require('../db/hfsql');
 const router = express.Router();
+
+async function executeWriteAcrossCajas(sql, params = []) {
+  const mainRes = await query(sql, params);
+  const cajas = getCajasOdbcForEmpresa();
+  if (cajas && cajas.length > 0) {
+    await Promise.all(cajas.map(async (c) => {
+      try {
+        await queryWithOdbc(c.odbc, sql, params);
+      } catch (e) {
+        console.error(`[articulos] Error replicando cambio en caja ${c.nombre}:`, e.message);
+      }
+    }));
+  }
+  return mainRes;
+}
 
 function sqlStr(v) {
   if (v === null || v === undefined) return '';
@@ -191,7 +206,7 @@ router.post('/', async (req, res) => {
     }
 
     const sql = `INSERT INTO ARTICULOS (${campos.join(', ')}) VALUES (${valores.join(', ')})`;
-    await query(sql);
+    await executeWriteAcrossCajas(sql);
 
     // Obtener el registro recién creado
     const created = await query(`SELECT * FROM ARTICULOS WHERE CODIGOA = '${sqlStr(codigo)}'`);
@@ -285,7 +300,7 @@ router.put('/precio-rapido', async (req, res) => {
       setClauses.push(`PROMOCION = ${promocion ? 1 : 0}`);
     }
 
-    await query(`UPDATE ARTICULOS SET ${setClauses.join(', ')} WHERE ${whereClause}`);
+    await executeWriteAcrossCajas(`UPDATE ARTICULOS SET ${setClauses.join(', ')} WHERE ${whereClause}`);
 
     // Consultar registro actualizado
     const updated = await query(`SELECT ACODIGO, CODIGOA, NOMBRE, COMPRA, VENTA1, TOTAL, UTILIDAD FROM ARTICULOS WHERE ${whereClause}`);
@@ -349,7 +364,7 @@ router.put('/', async (req, res) => {
     }
 
     const sql = `UPDATE ARTICULOS SET ${setClauses.join(', ')} WHERE ${whereClause}`;
-    await query(sql);
+    await executeWriteAcrossCajas(sql);
 
     res.json({ ok: true, message: 'Artículo actualizado correctamente' });
   } catch (err) {
@@ -369,7 +384,7 @@ router.delete('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Artículo no encontrado para eliminar' });
     }
 
-    await query(`DELETE FROM ARTICULOS WHERE ${whereClause}`);
+    await executeWriteAcrossCajas(`DELETE FROM ARTICULOS WHERE ${whereClause}`);
     res.json({ ok: true, message: 'Artículo eliminado correctamente' });
   } catch (err) {
     console.error('[articulos] ERROR delete:', err.message, err.stack);

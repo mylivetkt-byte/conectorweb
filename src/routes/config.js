@@ -51,7 +51,8 @@ router.get('/config/empresas', (req, res) => {
       nombre: e.nombre,
       database: e.database || '',
       odbc: e.odbc || '',
-      url: e.url || ''
+      url: e.url || '',
+      cajasOdbc: e.cajasOdbc || []
     }))
   });
 });
@@ -73,6 +74,60 @@ router.get('/config/status', async (req, res) => {
   } catch (err) {
     res.json({ ok: false, connected: false, error: err.message });
   }
+});
+
+// POST /api/config/probar-cajas — prueba la conexión ODBC de una lista de cajas
+router.post('/config/probar-cajas', async (req, res) => {
+  const { cajas } = req.body || {};
+  if (!Array.isArray(cajas) || cajas.length === 0) {
+    return res.status(400).json({ ok: false, error: 'No se enviaron cajas para probar' });
+  }
+
+  let odbc;
+  try {
+    odbc = require('odbc');
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'Módulo ODBC no disponible' });
+  }
+
+  const resultados = [];
+
+  for (const c of cajas) {
+    const nombre = String(c.nombre || 'Caja').trim();
+    const connStr = String(c.odbc || '').trim();
+
+    if (!connStr) {
+      resultados.push({ nombre, ok: false, error: 'Cadena ODBC vacía' });
+      continue;
+    }
+
+    try {
+      const conn = await new Promise((resolve, reject) => {
+        let done = false;
+        const timer = setTimeout(() => {
+          if (!done) {
+            done = true;
+            reject(new Error('Tiempo de espera agotado (timeout 6s)'));
+          }
+        }, 6000);
+
+        odbc.connect(connStr, (err, connection) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (err) return reject(err);
+          resolve(connection);
+        });
+      });
+
+      try { await conn.close(); } catch (_) {}
+      resultados.push({ nombre, ok: true, mensaje: 'Conexión a HFSQL exitosa' });
+    } catch (err) {
+      resultados.push({ nombre, ok: false, error: err.message || 'Error al conectar' });
+    }
+  }
+
+  res.json({ ok: true, resultados });
 });
 
 // POST /api/config/empresas — guardar lista completa de empresas (requiere clave maestra)
