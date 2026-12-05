@@ -132,6 +132,48 @@ async function queryWithOdbc(odbcStr, sqlText, params = []) {
   });
 }
 
+// Ejecuta una consulta de LECTURA en la BD principal o en todas las cajas separadas registradas
+async function queryAcrossCajas(sqlText, params = [], cajaFilter = '') {
+  const cajas = getCajasOdbcForEmpresa();
+  if (!cajas || cajas.length === 0) {
+    return await query(sqlText, params);
+  }
+
+  // Si se filtró por una caja específica
+  if (cajaFilter && String(cajaFilter).trim()) {
+    const target = String(cajaFilter).trim().toLowerCase();
+    const match = cajas.find(c => String(c.nombre || '').trim().toLowerCase() === target);
+    if (match) {
+      return await queryWithOdbc(match.odbc, sqlText, params).catch(() => []);
+    }
+  }
+
+  // Si no hay filtro de caja (o es "Todas"), consultar en todas las cajas separadas
+  const results = await Promise.all(
+    cajas.map(c => queryWithOdbc(c.odbc, sqlText, params).catch(() => []))
+  );
+  return results.flat();
+}
+
+// Ejecuta una consulta de ESCRITURA (INSERT/UPDATE/DELETE) en la BD principal y en todas las cajas
+async function executeWriteAcrossCajas(sqlText, params = []) {
+  const mainRes = await query(sqlText, params).catch(e => {
+    console.error('[HFSQL] Error en escritura BD principal:', e.message);
+    return null;
+  });
+  const cajas = getCajasOdbcForEmpresa();
+  if (cajas && cajas.length > 0) {
+    await Promise.all(cajas.map(async (c) => {
+      try {
+        await queryWithOdbc(c.odbc, sqlText, params);
+      } catch (e) {
+        console.error(`[HFSQL] Error replicando en caja ${c.nombre}:`, e.message);
+      }
+    }));
+  }
+  return mainRes;
+}
+
 // Verifica la conexión ODBC de una empresa o la principal
 async function ping(empresaId = 'default') {
   await getConnection(empresaId);
@@ -150,6 +192,8 @@ function resetConnection(empresaId) {
 module.exports = {
   query,
   queryWithOdbc,
+  queryAcrossCajas,
+  executeWriteAcrossCajas,
   ping,
   resetConnection,
   resolveConnectionString,
