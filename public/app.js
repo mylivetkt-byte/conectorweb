@@ -490,8 +490,9 @@ function agregarFilaEmpresaConfig() {
 }
 
 function agregarFilaCaja(btn) {
-  const container = btn.closest('div').parentElement;
-  const list = container.querySelector('.cfg-cajas-list');
+  const card = btn.closest('td') || btn.closest('.emp-card-row');
+  if (!card) return;
+  const list = card.querySelector('.cfg-cajas-list');
   if (!list) return;
   const count = list.querySelectorAll('.caja-row').length + 1;
   const div = document.createElement('div');
@@ -534,9 +535,10 @@ async function probarUnaCaja(btn) {
 }
 
 async function probarConexionCajas(btn) {
-  const container = btn.closest('div').parentElement;
-  const list = container.querySelector('.cfg-cajas-list');
-  const resDiv = container.querySelector('.cfg-emp-cajas-res');
+  const card = btn.closest('td') || btn.closest('.emp-card-row');
+  if (!card) return;
+  const list = card.querySelector('.cfg-cajas-list');
+  const resDiv = card.querySelector('.cfg-emp-cajas-res');
   if (!list || !resDiv) return;
 
   const rows = list.querySelectorAll('.caja-row');
