@@ -235,11 +235,14 @@ function setAuthUI() {
   const mainWrapper = document.querySelector('.main-wrapper');
   const userNameEl = document.getElementById('topbarUsername');
   const empNameEl = document.getElementById('topbarEmpresaNombre');
+  const chatRoot = document.getElementById('chatWidgetRoot');
+  const chatDrawer = document.getElementById('chatDrawer');
   if (token) {
     if (loginCard) loginCard.classList.add('hidden');
     if (sidebar) sidebar.classList.remove('hidden');
     if (topbar) topbar.classList.remove('hidden');
     if (mainWrapper) mainWrapper.classList.remove('no-auth');
+    if (chatRoot) chatRoot.classList.remove('hidden');
     if (userNameEl) userNameEl.textContent = localStorage.getItem('usuario') || 'Usuario';
     if (empNameEl) empNameEl.textContent = localStorage.getItem('empresaNombre') || 'Empresa';
   } else {
@@ -247,6 +250,8 @@ function setAuthUI() {
     if (sidebar) sidebar.classList.add('hidden');
     if (topbar) topbar.classList.add('hidden');
     if (mainWrapper) mainWrapper.classList.add('no-auth');
+    if (chatRoot) chatRoot.classList.add('hidden');
+    if (chatDrawer) chatDrawer.classList.add('hidden');
   }
 }
 
@@ -378,6 +383,9 @@ async function mostrarConfig(addToHistory = true) {
 }
 
 function _renderEmpresaCardInner(e = {}) {
+  const cajasTxt = Array.isArray(e.cajasOdbc)
+    ? e.cajasOdbc.map(c => `${c.nombre}=${c.odbc}`).join('\n')
+    : '';
   return `
     <td colspan="5" style="padding:10px 8px;border-bottom:2px solid #cbd5e1">
       <div class="emp-card-grid-top">
@@ -406,6 +414,10 @@ function _renderEmpresaCardInner(e = {}) {
           <label style="font-size:10px;color:#64748b;font-weight:600;display:block;margin-bottom:2px">CADENA ODBC PROPIA (dejar vacío para usar la del .env)</label>
           <input type="text" class="cfg-emp-odbc" value="${escHtml(e.odbc || '')}" style="width:100%;padding:5px 7px;border:1px solid #d1d5db;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" placeholder="DRIVER={HFSQL};Server Name=...;Server Port=4900;Database=...;UID=admin;PWD=..." />
         </div>
+      </div>
+      <div style="margin-top:8px">
+        <label style="font-size:10px;color:#7c3aed;font-weight:600;display:block;margin-bottom:2px">🖥️ CAJAS CON BD SEPARADA (opcional, 1 por línea: NOMBRE=CADENA_ODBC)</label>
+        <textarea class="cfg-emp-cajas" rows="2" style="width:100%;padding:5px 7px;border:1px solid #ddd6fe;border-radius:5px;font-size:11px;font-family:monospace;color:#374151" placeholder="CAJA 1=DRIVER={HFSQL};Server Name=192.168.1.10;Server Port=4900;Database=BD1;UID=admin;PWD=1234">${escHtml(cajasTxt)}</textarea>
       </div>
     </td>`;
 }
@@ -465,8 +477,21 @@ async function guardarEmpresasConfig() {
     const db = tr.querySelector('.cfg-emp-db')?.value.trim();
     const odbcVal = tr.querySelector('.cfg-emp-odbc')?.value.trim();
     const urlVal = tr.querySelector('.cfg-emp-url')?.value.trim();
+    const cajasRaw = tr.querySelector('.cfg-emp-cajas')?.value || '';
+    const cajasOdbc = cajasRaw
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const idx = line.indexOf('=');
+        if (idx <= 0) return null;
+        return { nombre: line.slice(0, idx).trim(), odbc: line.slice(idx + 1).trim() };
+      })
+      .filter(c => c && c.nombre && c.odbc);
     if (id && nombre) {
-      empresas.push({ id, nombre, database: db, odbc: odbcVal, url: urlVal, activo: true });
+      const obj = { id, nombre, database: db, odbc: odbcVal, url: urlVal, activo: true };
+      if (cajasOdbc.length > 0) obj.cajasOdbc = cajasOdbc;
+      empresas.push(obj);
     }
   });
 
@@ -2771,6 +2796,69 @@ function cerrarEscanerCamara(keepModalOpen = false) {
   }
   if (!keepModalOpen) {
     document.getElementById('modalEscanerCamara')?.classList.add('hidden');
+  }
+}
+
+// ==========================================
+// ASISTENTE CHAT DEL SISTEMA
+// ==========================================
+function toggleChatModal(forceState) {
+  const drawer = document.getElementById('chatDrawer');
+  if (!drawer) return;
+  const shouldOpen = forceState !== undefined ? forceState : drawer.classList.contains('hidden');
+  drawer.classList.toggle('hidden', !shouldOpen);
+  if (shouldOpen) {
+    setTimeout(() => document.getElementById('chatInput')?.focus(), 80);
+  }
+}
+
+function renderMensajeChat(texto, tipo = 'bot') {
+  const box = document.getElementById('chatMessages');
+  if (!box) return null;
+  const div = document.createElement('div');
+  div.className = `chat-msg ${tipo === 'user' ? 'user' : 'bot'}`;
+  const safeHtml = escHtml(texto)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+  div.innerHTML = safeHtml;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+  return div;
+}
+
+function preguntarChip(texto) {
+  const input = document.getElementById('chatInput');
+  if (input) input.value = texto;
+  enviarMensajeChat();
+}
+
+async function enviarMensajeChat() {
+  const input = document.getElementById('chatInput');
+  const sendBtn = document.getElementById('chatSendBtn');
+  if (!input) return;
+  const pregunta = input.value.trim();
+  if (!pregunta) return;
+
+  input.value = '';
+  renderMensajeChat(pregunta, 'user');
+
+  const typingEl = renderMensajeChat('Consultando...', 'bot');
+  if (sendBtn) sendBtn.disabled = true;
+
+  try {
+    const res = await api('/chat', {
+      method: 'POST',
+      body: JSON.stringify({ pregunta }),
+      silent: true
+    });
+    if (typingEl) typingEl.remove();
+    renderMensajeChat(res.respuesta || 'Sin respuesta.', 'bot');
+  } catch (err) {
+    if (typingEl) typingEl.remove();
+    renderMensajeChat('⚠️ ' + (err.message || 'No se pudo consultar el asistente.'), 'bot');
+  } finally {
+    if (sendBtn) sendBtn.disabled = false;
+    input.focus();
   }
 }
 

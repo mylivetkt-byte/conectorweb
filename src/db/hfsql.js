@@ -96,6 +96,42 @@ async function query(sqlText, params = [], empresaId = null) {
   });
 }
 
+function getCurrentEmpresaId() {
+  return asyncLocalStorage.getStore() || 'default';
+}
+
+function getCajasOdbcForEmpresa(empresaId) {
+  const empId = empresaId || getCurrentEmpresaId();
+  const map = getEmpresasMap();
+  const emp = map[empId];
+  if (!emp || !Array.isArray(emp.cajasOdbc)) return [];
+  return emp.cajasOdbc.filter(c => c && String(c.nombre || '').trim() && String(c.odbc || '').trim());
+}
+
+async function queryWithOdbc(odbcStr, sqlText, params = []) {
+  const connStr = String(odbcStr || '').trim();
+  const key = `odbc::${connStr}`;
+  if (!connectionPools[key]) {
+    console.log(`[HFSQL] Creando conexión ODBC para caja separada: ${connStr.replace(/PWD=[^;]+/i, 'PWD=***')}`);
+    connectionPools[key] = new Promise((resolve, reject) => {
+      odbc.connect(connStr, (err, connection) => {
+        if (err) {
+          delete connectionPools[key];
+          return reject(err);
+        }
+        resolve(connection);
+      });
+    });
+  }
+  const connection = await connectionPools[key];
+  return await new Promise((resolve, reject) => {
+    connection.query(sqlText, params, (err, result) => {
+      if (err) return reject(err);
+      resolve(Array.isArray(result) ? result : (result && result.rows) || []);
+    });
+  });
+}
+
 // Verifica la conexión ODBC de una empresa o la principal
 async function ping(empresaId = 'default') {
   await getConnection(empresaId);
@@ -113,9 +149,12 @@ function resetConnection(empresaId) {
 
 module.exports = {
   query,
+  queryWithOdbc,
   ping,
   resetConnection,
   resolveConnectionString,
   runWithEmpresaContext,
-  getEmpresasMap
+  getEmpresasMap,
+  getCurrentEmpresaId,
+  getCajasOdbcForEmpresa
 };

@@ -25,6 +25,7 @@ const comprasProveedorRoutes = require('./routes/comprasProveedor');
 const auditoriaRoutes = require('./routes/auditoria');
 const dashboardRoutes = require('./routes/dashboard');
 const utilidadesRoutes = require('./routes/utilidades');
+const chatRoutes = require('./routes/chat');
 const authMiddleware = require('./middleware/auth');
 
 const app = express();
@@ -117,6 +118,7 @@ app.use('/api/compras-proveedor', comprasProveedorRoutes);
 app.use('/api/auditoria', auditoriaRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/utilidades', utilidadesRoutes);
+app.use('/api', chatRoutes);
 
 // Manejo de errores
 app.use((err, req, res, next) => {
