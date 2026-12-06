@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../db/hfsql');
+const { query, queryAcrossCajas, getCajasOdbcForEmpresa } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -21,13 +21,17 @@ function sanitizeRows(rows) {
 router.get('/auxiliares', async (req, res) => {
   try {
     const [usrRows, cajaRows] = await Promise.all([
-      query('SELECT DISTINCT V_USUARIO FROM RELACION_ELIMINADOS ORDER BY V_USUARIO').catch(() => []),
-      query('SELECT DISTINCT V_CAJA FROM RELACION_ELIMINADOS ORDER BY V_CAJA').catch(() => [])
+      queryAcrossCajas('SELECT DISTINCT V_USUARIO FROM RELACION_ELIMINADOS WHERE V_USUARIO IS NOT NULL ORDER BY V_USUARIO').catch(() => []),
+      queryAcrossCajas('SELECT DISTINCT V_CAJA FROM RELACION_ELIMINADOS WHERE V_CAJA IS NOT NULL ORDER BY V_CAJA').catch(() => [])
     ]);
+    const usrSet = new Set((usrRows || []).map(r => (r.V_USUARIO || '').trim()).filter(Boolean));
+    const cajasSet = new Set((cajaRows || []).map(r => (r.V_CAJA || '').trim()).filter(Boolean));
+    getCajasOdbcForEmpresa().forEach(c => { if (c.nombre) cajasSet.add(c.nombre.trim()); });
+
     res.json({
       ok: true,
-      usuarios: (usrRows || []).map(r => (r.V_USUARIO || '').trim()).filter(Boolean),
-      cajas: (cajaRows || []).map(r => (r.V_CAJA || '').trim()).filter(Boolean)
+      usuarios: Array.from(usrSet).sort(),
+      cajas: Array.from(cajasSet).sort()
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -56,13 +60,13 @@ router.get('/eliminados', async (req, res) => {
       where.push(`V_CAJA = '${sqlStr(caja.trim())}'`);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const rows = await query(`
+    const rows = await queryAcrossCajas(`
       SELECT TOP 300 IDTRANSA_ARTICULO, VFECHA, HORA, V_N_FACTURA, DESCRIPCION, VCANTIDAD,
              VVALOR, TOTAL, V_USUARIO, V_CAJA, UBICACION, V_CLIENTE
       FROM RELACION_ELIMINADOS
       ${whereSql}
       ORDER BY VFECHA DESC, IDTRANSA_ARTICULO DESC
-    `);
+    `, [], caja);
 
     const items = sanitizeRows(rows).map(r => ({
       ...r,

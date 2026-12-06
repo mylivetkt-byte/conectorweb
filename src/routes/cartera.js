@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../db/hfsql');
+const { query, queryAcrossCajas } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -39,7 +39,7 @@ router.get('/creditos', async (req, res) => {
       where.push(`(SALDO > 0 OR ESTADO = 0)`);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const rows = await query(`
+    const rows = await queryAcrossCajas(`
       SELECT TOP 400 NUMERO, VCLIENTE, NIT, FECHA_T, CAJA, USUARIO, VALORVENTA, ABONO, SALDO, ESTADO, OTRASFPAGO
       FROM CREDITO
       ${whereSql}
@@ -76,7 +76,7 @@ router.get('/abonos', async (req, res) => {
       where.push(`FECHA <= '${sqlStr(fechaFin.trim())} 23:59:59'`);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const rows = await query(`
+    const rows = await queryAcrossCajas(`
       SELECT TOP 300 IDABO_CLI, NUMERO, NUMERO_ABONO, CLIENTE, VALOR, SALDO, FECHA, CAJA, USUARIO, FDEPAGO
       FROM ABO_CLI
       ${whereSql}

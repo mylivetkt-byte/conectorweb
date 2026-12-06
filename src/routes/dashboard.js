@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../db/hfsql');
+const { query, queryAcrossCajas } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -19,7 +19,7 @@ router.get('/resumen', async (req, res) => {
 
     // Si no se proporcionó fecha, obtener la última fecha registrada en transaccion
     if (!fecha) {
-      const ultima = await query('SELECT TOP 1 FECHA_T FROM transaccion ORDER BY FECHA_T DESC');
+      const ultima = await queryAcrossCajas('SELECT TOP 1 FECHA_T FROM transaccion WHERE FECHA_T IS NOT NULL ORDER BY FECHA_T DESC').catch(() => []);
       if (ultima && ultima[0] && ultima[0].FECHA_T) {
         fecha = String(ultima[0].FECHA_T).split(' ')[0];
       } else {
@@ -30,14 +30,14 @@ router.get('/resumen', async (req, res) => {
     const fSafe = sqlStr(fecha);
 
     // 1. Obtener todas las transacciones del día
-    const trans = await query(`
+    const trans = await queryAcrossCajas(`
       SELECT NUMERO, VALORVENTA, FPAGOEFECTIVO, HORA, VCLIENTE, CAJA, USUARIO
       FROM transaccion
       WHERE FECHA_T >= '${fSafe} 00:00:00' AND FECHA_T <= '${fSafe} 23:59:59'
     `);
 
     // 2. Obtener todas las ventas de artículos del día
-    const articulos = await query(`
+    const articulos = await queryAcrossCajas(`
       SELECT DESCRIPCION, VCANTIDAD, TOTAL, UBICACION
       FROM TRANSA_ARTICULO
       WHERE VFECHA >= '${fSafe} 00:00:00' AND VFECHA <= '${fSafe} 23:59:59'
@@ -47,7 +47,7 @@ router.get('/resumen', async (req, res) => {
     const fechaObj = new Date(fecha + 'T00:00:00');
     fechaObj.setDate(fechaObj.getDate() - 1);
     const fechaAyer = fmtDate(fechaObj);
-    const transAyer = await query(`
+    const transAyer = await queryAcrossCajas(`
       SELECT VALORVENTA
       FROM transaccion
       WHERE FECHA_T >= '${sqlStr(fechaAyer)} 00:00:00' AND FECHA_T <= '${sqlStr(fechaAyer)} 23:59:59'

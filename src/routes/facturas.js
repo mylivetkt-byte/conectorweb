@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../db/hfsql');
+const { query, queryAcrossCajas, getCajasOdbcForEmpresa } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -21,13 +21,19 @@ function sanitizeRows(rows) {
 router.get('/auxiliares', async (req, res) => {
   try {
     const [cajasRows, usrRows] = await Promise.all([
-      query('SELECT DISTINCT CAJA FROM transaccion ORDER BY CAJA').catch(() => []),
-      query('SELECT DISTINCT USUARIO FROM transaccion ORDER BY USUARIO').catch(() => [])
+      queryAcrossCajas('SELECT DISTINCT CAJA FROM transaccion WHERE CAJA IS NOT NULL AND CAJA <> \'\' ORDER BY CAJA').catch(() => []),
+      queryAcrossCajas('SELECT DISTINCT USUARIO FROM transaccion WHERE USUARIO IS NOT NULL AND USUARIO <> \'\' ORDER BY USUARIO').catch(() => [])
     ]);
+    const cajasSet = new Set((cajasRows || []).map(r => (r.CAJA || '').trim()).filter(Boolean));
+    const extraCajas = getCajasOdbcForEmpresa();
+    extraCajas.forEach(c => { if (c.nombre) cajasSet.add(c.nombre.trim()); });
+
+    const usrSet = new Set((usrRows || []).map(r => (r.USUARIO || '').trim()).filter(Boolean));
+
     res.json({
       ok: true,
-      cajas: (cajasRows || []).map(r => (r.CAJA || '').trim()).filter(Boolean),
-      usuarios: (usrRows || []).map(r => (r.USUARIO || '').trim()).filter(Boolean)
+      cajas: Array.from(cajasSet).sort(),
+      usuarios: Array.from(usrSet).sort()
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -53,16 +59,16 @@ router.get('/', async (req, res) => {
       where.push(`CAJA = '${sqlStr(caja.trim())}'`);
     }
     if (usuario && usuario.trim()) {
-      where.push(`USUARIO = '${sqlStr(usuario.trim())}'`);
+      where.push(`UPPER(TRIM(USUARIO)) = UPPER('${sqlStr(usuario.trim())}')`);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const rows = await query(`
+    const rows = await queryAcrossCajas(`
       SELECT TOP 300 ID_COMPRO, NUMERO, TIPO, FECHA_T, HORA, VCLIENTE, NIT, CAJA, USUARIO,
              SUBTOTAL, DESCUENTO, VALORVENTA, FPAGOEFECTIVO, OTRASFPAGO, TOTIVA5, TOTIVA19, CUFE
       FROM transaccion
       ${whereSql}
       ORDER BY FECHA_T DESC, ID_COMPRO DESC
-    `);
+    `, [], caja);
 
     const items = sanitizeRows(rows).map(r => ({
       ...r,
@@ -127,8 +133,8 @@ router.get('/:numero', async (req, res) => {
   try {
     const num = sqlStr(req.params.numero);
     const [cabRows, detRows] = await Promise.all([
-      query(`SELECT * FROM transaccion WHERE NUMERO = '${num}'`),
-      query(`SELECT * FROM TRANSA_ARTICULO WHERE V_N_FACTURA = '${num}' ORDER BY IDTRANSA_ARTICULO ASC`)
+      queryAcrossCajas(`SELECT * FROM transaccion WHERE NUMERO = '${num}'`),
+      queryAcrossCajas(`SELECT * FROM TRANSA_ARTICULO WHERE V_N_FACTURA = '${num}' ORDER BY IDTRANSA_ARTICULO ASC`)
     ]);
     res.json({
       ok: true,
