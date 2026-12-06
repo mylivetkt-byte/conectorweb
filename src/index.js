@@ -127,6 +127,7 @@ app.use((err, req, res, next) => {
 });
 
 const { startAutoUpdater, checkAndApplyUpdate } = require('./updater');
+const { startCajasQueueWorker } = require('./db/cajasQueue');
 
 app.post('/api/admin/actualizar', async (req, res) => {
   const clave = process.env.ADMIN_CONFIG_PASSWORD || '369700';
@@ -141,6 +142,7 @@ checkDb().then(() => {
   app.listen(PORT, () => {
     console.log(`ConectorWeb escuchando en http://localhost:${PORT}`);
     startAutoUpdater();
+    startCajasQueueWorker(60000); // Reintento automático cada 60s
   });
 });
 

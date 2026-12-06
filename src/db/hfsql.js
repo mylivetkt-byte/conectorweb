@@ -163,11 +163,20 @@ async function executeWriteAcrossCajas(sqlText, params = []) {
   });
   const cajas = getCajasOdbcForEmpresa();
   if (cajas && cajas.length > 0) {
+    const { addPendingOperation } = require('./cajasQueue');
+    const empresaId = getCurrentEmpresaId();
     await Promise.all(cajas.map(async (c) => {
       try {
         await queryWithOdbc(c.odbc, sqlText, params);
       } catch (e) {
-        console.error(`[HFSQL] Error replicando en caja ${c.nombre}:`, e.message);
+        console.warn(`[HFSQL] Caja '${c.nombre}' no respondió (${e.message}). Agregando a cola de pendientes automáticos...`);
+        addPendingOperation({
+          empresaId,
+          cajaNombre: c.nombre,
+          cajaOdbc: c.odbc,
+          sql: sqlText,
+          params
+        });
       }
     }));
   }

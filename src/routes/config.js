@@ -76,6 +76,27 @@ router.get('/config/status', async (req, res) => {
   }
 });
 
+// GET /api/config/cola-pendientes — estado de la cola de actualizaciones pendientes
+router.get('/config/cola-pendientes', (req, res) => {
+  try {
+    const { getQueueSummary } = require('../db/cajasQueue');
+    res.json({ ok: true, ...getQueueSummary() });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// POST /api/config/procesar-cola — fuerza procesar la cola de pendientes ahora mismo
+router.post('/config/procesar-cola', async (req, res) => {
+  try {
+    const { processQueue, getQueueSummary } = require('../db/cajasQueue');
+    await processQueue();
+    res.json({ ok: true, message: 'Cola procesada', ...getQueueSummary() });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // POST /api/config/probar-cajas — prueba la conexión ODBC de una lista de cajas
 router.post('/config/probar-cajas', async (req, res) => {
   const { cajas } = req.body || {};
