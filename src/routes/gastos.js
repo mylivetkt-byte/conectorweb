@@ -118,23 +118,12 @@ router.get('/', async (req, res) => {
       ${whereStr}
     `;
 
-    // Consulta de registros paginados
+    // Consulta de registros (usamos TOP para compatibilidad con todas las versiones de HFSQL)
     const sqlRows = `
-      SELECT 
-        IDgastos,
-        NUMEROGASTO,
-        FECHA,
-        HORA,
-        DESCRIPCIONSALIDA,
-        VALORSALIDA,
-        CAJA,
-        USUARIO,
-        TIPODEGASTO,
-        ENVIAR
+      SELECT TOP ${lim + off} *
       FROM gastos
       ${whereStr}
-      ORDER BY FECHA DESC, IDgastos DESC
-      LIMIT ${esMulti ? (lim + off) : lim} OFFSET ${esMulti ? 0 : off}
+      ORDER BY FECHA DESC
     `;
 
     const [kpiRows, rows] = await Promise.all([
@@ -146,13 +135,11 @@ router.get('/', async (req, res) => {
     const totalValor = (kpiRows || []).reduce((s, r) => s + (Number(r.TOTAL_VALOR) || 0), 0);
     const promedio = totalRegistros > 0 ? (totalValor / totalRegistros) : 0;
 
-    let sortedRows = sanitizeRows(rows);
-    if (esMulti) {
-      sortedRows.sort((a, b) => String(b.FECHA || '').localeCompare(String(a.FECHA || '')));
-      sortedRows = sortedRows.slice(off, off + lim);
-    }
+    const sortedRows = sanitizeRows(rows);
+    sortedRows.sort((a, b) => String(b.FECHA || '').localeCompare(String(a.FECHA || '')));
+    const pagedRows = sortedRows.slice(off, off + lim);
 
-    const items = sortedRows.map(r => ({
+    const items = pagedRows.map(r => ({
       ...r,
       VALORSALIDA: Number(r.VALORSALIDA || 0),
       FECHA_STR: r.FECHA ? String(r.FECHA).substring(0, 10) : '',
