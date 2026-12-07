@@ -297,22 +297,25 @@ router.get('/cierre/ubicaciones', async (req, res) => {
   }
 });
 
-// GET /api/cierre/credito_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X
+// GET /api/cierre/credito_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X&caja=Y&usuario=Z
 // Historial de ventas a credito por cliente
 router.get('/cierre/credito_historial', async (req, res) => {
   try {
-    const { fecha_inicio, fecha_fin, cliente, caja } = req.query;
+    const { fecha_inicio, fecha_fin, cliente, caja, usuario } = req.query;
     if (!fecha_inicio || !fecha_fin) {
       return res.status(400).json({ error: 'fecha_inicio y fecha_fin requeridos' });
     }
     const f1 = sqlStr(fecha_inicio);
     const f2 = sqlStr(fecha_fin);
     const f2e = sqlStr(new Date(new Date(f2).getTime() + 86400000).toISOString().split('T')[0]);
-    const c = cliente ? `AND VCLIENTE = '${sqlStr(cliente)}'` : '';
+    const cli = cliente ? `AND VCLIENTE = '${sqlStr(cliente)}'` : '';
+    const u = usuario ? `AND UPPER(TRIM(USUARIO)) = UPPER('${sqlStr(usuario)}')` : '';
+    const esMulti = Boolean(getTargetCajas(caja || ''));
+    const c = (!esMulti && caja) ? `AND CAJA = '${sqlStr(caja)}'` : '';
 
     const { results } = await runAcrossCajas(caja || '', async (qFn, cajaNom) => {
       const rows = await qFn(
-        `SELECT NUMERO, VCLIENTE, VALORVENTA, FECHA_T, CAJA, FPAGOEFECTIVO FROM CREDITO WHERE FECHA_T >= '${f1}' AND FECHA_T < '${f2e}' ${c}`
+        `SELECT NUMERO, VCLIENTE, VALORVENTA, FECHA_T, CAJA, FPAGOEFECTIVO FROM CREDITO WHERE FECHA_T >= '${f1}' AND FECHA_T < '${f2e}' ${cli} ${c} ${u}`
       ).catch(() => []);
       return cajaNom ? rows.map(r => ({ ...r, CAJA: cajaNom })) : rows;
     });
@@ -352,22 +355,25 @@ router.get('/cierre/gastos_historial', async (req, res) => {
   }
 });
 
-// GET /api/cierre/abonos_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X
+// GET /api/cierre/abonos_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X&caja=Y&usuario=Z
 // Historial de abonos por cliente
 router.get('/cierre/abonos_historial', async (req, res) => {
   try {
-    const { fecha_inicio, fecha_fin, cliente, caja } = req.query;
+    const { fecha_inicio, fecha_fin, cliente, caja, usuario } = req.query;
     if (!fecha_inicio || !fecha_fin) {
       return res.status(400).json({ error: 'fecha_inicio y fecha_fin requeridos' });
     }
     const f1 = sqlStr(fecha_inicio);
     const f2 = sqlStr(fecha_fin);
     const f2e = sqlStr(new Date(new Date(f2).getTime() + 86400000).toISOString().split('T')[0]);
-    const c = cliente ? `AND USUARIO = '${sqlStr(cliente)}'` : '';
+    const usrFilter = usuario || cliente;
+    const u = usrFilter ? `AND UPPER(TRIM(USUARIO)) = UPPER('${sqlStr(usrFilter)}')` : '';
+    const esMulti = Boolean(getTargetCajas(caja || ''));
+    const c = (!esMulti && caja) ? `AND CAJA = '${sqlStr(caja)}'` : '';
 
     const { results } = await runAcrossCajas(caja || '', async (qFn) => {
       return await qFn(
-        `SELECT NUMERO, CLIENTE, USUARIO, VALOR, FECHA, FDEPAGO FROM ABO_CLI WHERE FECHA >= '${f1}' AND FECHA < '${f2e}' ${c}`
+        `SELECT NUMERO, CLIENTE, USUARIO, VALOR, FECHA, FDEPAGO FROM ABO_CLI WHERE FECHA >= '${f1}' AND FECHA < '${f2e}' ${c} ${u}`
       ).catch(() => []);
     });
     res.json({ ok: true, historial: results.flat(), fecha_inicio: f1, fecha_fin: f2 });
