@@ -1395,6 +1395,15 @@
         <span class="nav-item-label">Ventas por Ubicación</span>
       </a>
 
+      <a href="javascript:void(0)" class="nav-item" id="navItemUbicaciones" onclick="mostrarUbicaciones()">
+        <span class="nav-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><path d="M12 7v6"/><path d="M9 10h6"/>
+          </svg>
+        </span>
+        <span class="nav-item-label">Gestión de Ubicaciones</span>
+      </a>
+
       <a href="javascript:void(0)" class="nav-item" id="navItemReporteIva" onclick="mostrarReporteIva()">
         <span class="nav-item-icon">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1743,6 +1752,18 @@
             <h3 class="dash-title">Consulta por Ubicación</h3>
             <p class="dash-desc">Consulte el total en pesos y cantidad de productos vendidos filtrando por ubicación (ubica) y rango de fechas en TRANSA-ARTICULO.</p>
             <span class="dash-link" style="color:#7c3aed">Abrir módulo &rarr;</span>
+          </div>
+
+          <!-- Tarjeta Módulo Gestión de Ubicaciones -->
+          <div class="dash-card" onclick="mostrarUbicaciones()">
+            <div class="dash-icon" style="background:#f5f3ff; color:#6d28d9">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><path d="M12 7v6"/><path d="M9 10h6"/>
+              </svg>
+            </div>
+            <h3 class="dash-title">Gestión de Ubicaciones</h3>
+            <p class="dash-desc">Crear, editar y eliminar ubicaciones o secciones de la tabla ubica (con réplica automática en cajas separadas).</p>
+            <span class="dash-link" style="color:#6d28d9">Abrir módulo &rarr;</span>
           </div>
 
           <!-- Tarjeta Módulo Reporte de IVA Contaduría -->
@@ -2340,6 +2361,63 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
+           SECCIÓN: GESTIÓN DE UBICACIONES (ubica)
+           ========================================== -->
+      <section id="ubicacionesCard" class="card hidden">
+        <div class="view-nav-bar">
+          <div class="view-nav-buttons">
+            <button type="button" class="btn-nav-action" onclick="volverAtras()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+              <span>Atrás</span>
+            </button>
+            <button type="button" class="btn-nav-action" onclick="mostrarInicio()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>Menú Principal</span>
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px">
+          <div>
+            <h2 style="margin:0; font-size:20px; color:#6d28d9">📍 Gestión de Ubicaciones (Tabla ubica)</h2>
+            <p style="margin:4px 0 0; font-size:13px; color:#64748b">Cree, modifique o elimine ubicaciones. Si la sede usa cajas separadas, los cambios se replican en todas las cajas.</p>
+          </div>
+          <div id="ubicaMulticajaBadge" class="pill" style="background:#f3e8ff; color:#6b21a8; border:1px solid #d8b4fe; display:none"></div>
+        </div>
+
+        <form onsubmit="event.preventDefault(); crearUbicacionDesdeModulo();" style="background:#f8fafc; padding:14px; border-radius:10px; border:1px solid #e2e8f0; margin-bottom:16px">
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+            <div style="flex:1; min-width:220px">
+              <label for="ubicaNuevoNombre">Nueva Ubicación (Máx. 30 caracteres)</label>
+              <input type="text" id="ubicaNuevoNombre" maxlength="30" placeholder="Ej: BEBIDAS, FRUVER, CONGELADOS..." style="text-transform:uppercase; font-weight:600" required />
+            </div>
+            <button type="submit" id="btnCrearUbicacionMod" class="btn btn-primary" style="height:38px; background:#6d28d9">＋ Crear Ubicación</button>
+            <button type="button" class="btn btn-secondary" style="height:38px" onclick="cargarModuloUbicaciones()">↻ Actualizar</button>
+          </div>
+        </form>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px">
+          <input type="text" id="ubicaFiltroInput" placeholder="Filtrar ubicaciones..." oninput="filtrarTablaUbicaciones()" style="max-width:300px" />
+          <span id="ubicaTotalBadge" class="pill">0 ubicaciones</span>
+        </div>
+
+        <div class="table-container" style="margin-top:0">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:160px">CÓDIGO (CODIGOU)</th>
+                <th>NOMBRE DE UBICACIÓN</th>
+                <th style="width:170px; text-align:right">ACCIONES</th>
+              </tr>
+            </thead>
+            <tbody id="ubicaTablaBody">
+              <tr><td colspan="3" style="text-align:center; padding:24px; color:#64748b">Cargando ubicaciones...</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -2995,7 +3073,10 @@
                 </div>
                 <div>
                   <label for="niArtUbicacion">Ubicacion</label>
-                  <select id="niArtUbicacion" style="height:32px"></select>
+                  <div style="display:flex; gap:4px; align-items:center">
+                    <select id="niArtUbicacion" style="height:32px; flex:1"></select>
+                    <button type="button" class="btn btn-primary btn-sm" style="height:32px; padding:0 9px; font-weight:800" title="Crear nueva ubicación" onclick="abrirModalNuevaUbicacion('niArtUbicacion')">＋</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3696,9 +3777,14 @@
             </div>
             <div>
               <label>UBICACION</label>
-              <select id="artUBICA">
-                <option value="">-- Sin ubicación --</option>
-              </select>
+              <div class="input-with-btn">
+                <select id="artUBICA">
+                  <option value="">-- Sin ubicación --</option>
+                </select>
+                <button type="button" class="btn btn-primary btn-icon" title="Crear nueva ubicación en tabla ubica" onclick="abrirModalNuevaUbicacion('artUBICA')">
+                  ＋
+                </button>
+              </div>
             </div>
             <div>
               <label>COMPRA</label>
@@ -4356,6 +4442,30 @@
   </div>
 </div>
 
+<!-- Modal: Crear Nueva Ubicación Rápida -->
+<div id="modalNuevaUbicacion" class="modal-backdrop hidden" style="z-index:2120" onclick="if(event.target===this) cerrarModalNuevaUbicacion()">
+  <div class="modal-qp-dialog" style="border-top: 6px solid #6d28d9; max-width: 420px" role="dialog" aria-modal="true">
+    <div class="modal-qp-header">
+      <h3 style="margin:0; color:#5b21b6">📍 Nueva Ubicación</h3>
+      <button type="button" class="modal-qp-close" onclick="cerrarModalNuevaUbicacion()" title="Cerrar">✕</button>
+    </div>
+    <form onsubmit="event.preventDefault(); guardarNuevaUbicacionModal();">
+      <div class="modal-qp-body" style="padding:18px; display:flex; flex-direction:column; gap:10px">
+        <p style="margin:0; font-size:13px; color:#64748b">Se guardará en la tabla <strong>ubica</strong> y se replicará automáticamente en todas las cajas configuradas.</p>
+        <div>
+          <label for="nuevaUbicaNombreInput">Nombre de la Ubicación *</label>
+          <input type="text" id="nuevaUbicaNombreInput" maxlength="30" placeholder="Ej: BEBIDAS, FRUVER..." style="text-transform:uppercase; font-weight:700; height:42px" required />
+        </div>
+        <div id="nuevaUbicaError" class="hidden" style="font-size:12.5px; font-weight:600; color:#dc2626; background:#fef2f2; border:1px solid #fecaca; padding:8px 10px; border-radius:6px"></div>
+      </div>
+      <div class="modal-qp-footer" style="display:flex; justify-content:flex-end; gap:8px; padding:12px 18px">
+        <button type="button" class="btn-qp-cancel" onclick="cerrarModalNuevaUbicacion()">Cancelar</button>
+        <button type="submit" id="btnGuardarNuevaUbicaModal" class="btn-qp-save" style="background:linear-gradient(135deg,#7c3aed 0%,#5b21b6 100%)">✓ Crear y Seleccionar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Modal: Escáner de Código de Barras con Cámara -->
 <div id="modalEscanerCamara" class="modal-backdrop hidden" onclick="if(event.target===this) cerrarEscanerCamara()">
   <div class="modal-qp-dialog" style="border-top: 6px solid #0f62fe; max-width: 460px" role="dialog" aria-modal="true">
@@ -4376,6 +4486,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=6.6"></script>
+<script src="/app.js?v=6.7"></script>
 </body>
 </html>

@@ -94,6 +94,7 @@ const MAPA_VISTAS = {
   cambioPrecio: 'cambioPrecioCard',
   formaPago: 'formaPagoCard',
   ventasUbicacion: 'ventasUbicacionCard',
+  ubicaciones: 'ubicacionesCard',
   reporteIva: 'reporteIvaCard',
   gastos: 'gastosCard',
   notasInventario: 'notasInventarioCard',
@@ -114,6 +115,7 @@ const MAPA_NAV = {
   cambioPrecio: 'navItemCambioPrecio',
   formaPago: 'navItemFormaPago',
   ventasUbicacion: 'navItemVentasUbicacion',
+  ubicaciones: 'navItemUbicaciones',
   reporteIva: 'navItemReporteIva',
   gastos: 'navItemGastos',
   notasInventario: 'navItemNotasInventario',
@@ -206,6 +208,7 @@ function irAVista(vista, addToHistory = false) {
     case 'cambioPrecio': mostrarCambioPrecio(addToHistory); break;
     case 'formaPago': mostrarFormaPago(addToHistory); break;
     case 'ventasUbicacion': mostrarVentasUbicacion(addToHistory); break;
+    case 'ubicaciones': mostrarUbicaciones(addToHistory); break;
     case 'reporteIva': mostrarReporteIva(addToHistory); break;
     case 'gastos': mostrarGastos(addToHistory); break;
     case 'notasInventario': mostrarNotasInventario(addToHistory); break;
@@ -989,25 +992,49 @@ async function mostrarArticulos(addToHistory = true) {
 async function cargarAuxiliaresArticulos() {
   try {
     const res = await api('/articulos/aux');
-    const filtroUb = document.getElementById('artFiltroUbica');
-    const modalUb = document.getElementById('artUBICA');
     const modalProv = document.getElementById('artPROVEEDOR');
-
-    if (filtroUb) {
-      filtroUb.innerHTML = '<option value="">Todas las ubicaciones</option>' +
-        (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
-    }
-    if (modalUb) {
-      modalUb.innerHTML = '<option value="">-- Seleccione --</option>' +
-        (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
-    }
+    refrescarCombosUbicacion(res.ubicaciones || []);
     if (modalProv) {
+      const prevP = modalProv.value;
       modalProv.innerHTML = '<option value="">-- Seleccione --</option>' +
         (res.proveedores || []).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
+      if (prevP) modalProv.value = prevP;
     }
     articulosAuxCargados = true;
   } catch (err) {
     console.warn('Error cargando auxiliares artículos:', err.message);
+  }
+}
+
+function refrescarCombosUbicacion(ubicaciones = []) {
+  const filtroUb = document.getElementById('artFiltroUbica');
+  const modalUb = document.getElementById('artUBICA');
+  const niUb = document.getElementById('niArtUbicacion');
+  const vuUb = document.getElementById('vuComboUbicacion');
+
+  if (filtroUb) {
+    const prev = filtroUb.value;
+    filtroUb.innerHTML = '<option value="">Todas las ubicaciones</option>' +
+      ubicaciones.map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (prev) filtroUb.value = prev;
+  }
+  if (modalUb) {
+    const prev = modalUb.value;
+    modalUb.innerHTML = '<option value="">-- Sin ubicación --</option>' +
+      ubicaciones.map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (prev) modalUb.value = prev;
+  }
+  if (niUb) {
+    const prev = niUb.value;
+    niUb.innerHTML = '<option value="">-- Sin ubicación --</option>' +
+      ubicaciones.map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (prev) niUb.value = prev;
+  }
+  if (vuUb) {
+    const prev = vuUb.value;
+    vuUb.innerHTML = '<option value="">-- Todas las Ubicaciones --</option>' +
+      ubicaciones.map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (prev) vuUb.value = prev;
   }
 }
 
@@ -1516,6 +1543,215 @@ async function guardarCambioFormaPago() {
 }
 
 // ==========================================
+// MÓDULO DE GESTIÓN DE UBICACIONES (ubica)
+// ==========================================
+let _ubicaItemsCache = [];
+let _ubicaTargetSelectId = 'artUBICA';
+
+function abrirModalNuevaUbicacion(targetSelectId = 'artUBICA') {
+  _ubicaTargetSelectId = targetSelectId || 'artUBICA';
+  const modal = document.getElementById('modalNuevaUbicacion');
+  const inp = document.getElementById('nuevaUbicaNombreInput');
+  const errEl = document.getElementById('nuevaUbicaError');
+  if (!modal || !inp) return;
+  inp.value = '';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  modal.classList.remove('hidden');
+  setTimeout(() => inp.focus(), 60);
+}
+
+function cerrarModalNuevaUbicacion() {
+  document.getElementById('modalNuevaUbicacion')?.classList.add('hidden');
+}
+
+async function guardarNuevaUbicacionModal() {
+  const inp = document.getElementById('nuevaUbicaNombreInput');
+  const errEl = document.getElementById('nuevaUbicaError');
+  const btn = document.getElementById('btnGuardarNuevaUbicaModal');
+  const nombre = (inp ? inp.value : '').trim().toUpperCase();
+  if (!nombre) {
+    if (errEl) {
+      errEl.textContent = 'Escribe el nombre de la ubicación.';
+      errEl.classList.remove('hidden');
+    }
+    inp?.focus();
+    return;
+  }
+  if (errEl) errEl.classList.add('hidden');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Guardando...';
+  }
+  try {
+    const res = await api('/ubicaciones', {
+      method: 'POST',
+      body: JSON.stringify({ nombre })
+    });
+    const creadoNombre = (res.ubicacion && res.ubicacion.NOMBRE) || nombre;
+    await cargarAuxiliaresArticulos();
+    const sel = document.getElementById(_ubicaTargetSelectId);
+    if (sel) sel.value = creadoNombre;
+    cerrarModalNuevaUbicacion();
+    showMsg(res.message || `Ubicación "${creadoNombre}" creada`, 'ok');
+  } catch (err) {
+    const msg = err.message || 'No se pudo crear la ubicación';
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    showMsg('Error creando ubicación: ' + msg);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✓ Crear y Seleccionar';
+    }
+  }
+}
+
+async function mostrarUbicaciones(addToHistory = true) {
+  cambiarVista('ubicaciones', addToHistory);
+  await cargarModuloUbicaciones();
+}
+
+async function cargarModuloUbicaciones() {
+  const tb = document.getElementById('ubicaTablaBody');
+  const badge = document.getElementById('ubicaMulticajaBadge');
+  if (tb) tb.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748b">Cargando ubicaciones...</td></tr>';
+  try {
+    const res = await api('/ubicaciones');
+    _ubicaItemsCache = res.items || [];
+    const cajas = res.cajasConfiguradas || [];
+    if (badge) {
+      if (cajas.length > 0) {
+        badge.style.display = 'inline-block';
+        badge.textContent = `🔄 Multicaja activo (${cajas.length} cajas: ${cajas.join(', ')})`;
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+    refrescarCombosUbicacion(_ubicaItemsCache.map((u) => u.NOMBRE));
+    filtrarTablaUbicaciones();
+  } catch (err) {
+    if (tb) tb.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:24px;color:#dc2626">Error: ${escHtml(err.message)}</td></tr>`;
+    showMsg('Error cargando ubicaciones: ' + err.message);
+  }
+}
+
+function filtrarTablaUbicaciones() {
+  const q = (document.getElementById('ubicaFiltroInput')?.value || '').trim().toUpperCase();
+  const list = q
+    ? _ubicaItemsCache.filter((u) => u.NOMBRE.toUpperCase().includes(q) || String(u.CODIGOU).includes(q))
+    : _ubicaItemsCache;
+  renderTablaUbicaciones(list);
+}
+
+function renderTablaUbicaciones(list) {
+  const tb = document.getElementById('ubicaTablaBody');
+  const totalBadge = document.getElementById('ubicaTotalBadge');
+  if (totalBadge) totalBadge.textContent = `${list.length} ubicación${list.length === 1 ? '' : 'es'}`;
+  if (!tb) return;
+  if (!list.length) {
+    tb.innerHTML = '<tr><td colspan="3" style="text-align:center;padding:24px;color:#64748b">No hay ubicaciones para mostrar.</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map((u) => {
+    const idSafe = escHtml(u.CODIGOU);
+    const nomSafe = escHtml(u.NOMBRE);
+    return `
+      <tr id="ubica-row-${idSafe}">
+        <td style="font-family:monospace; color:#64748b; font-size:12px">${idSafe}</td>
+        <td class="ubica-nom-cell" style="font-weight:700; color:#0f172a">${nomSafe}</td>
+        <td style="text-align:right; white-space:nowrap">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="activarEdicionUbicacion('${idSafe}')">✏️ Editar</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="eliminarUbicacionModulo('${idSafe}')">🗑️</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function activarEdicionUbicacion(id) {
+  const item = _ubicaItemsCache.find((u) => String(u.CODIGOU) === String(id));
+  if (!item) return;
+  const row = document.getElementById(`ubica-row-${id}`);
+  if (!row) return;
+  const cell = row.querySelector('.ubica-nom-cell');
+  const actionsCell = row.lastElementChild;
+  if (!cell || !actionsCell) return;
+  cell.innerHTML = `<input type="text" id="ubica-edit-inp-${escHtml(id)}" maxlength="30" value="${escHtml(item.NOMBRE)}" style="text-transform:uppercase; font-weight:700; max-width:280px" onkeydown="if(event.key==='Enter'){ event.preventDefault(); guardarEdicionUbicacion('${escHtml(id)}'); } else if(event.key==='Escape'){ filtrarTablaUbicaciones(); }" />`;
+  actionsCell.innerHTML = `
+    <button type="button" class="btn btn-success btn-sm" onclick="guardarEdicionUbicacion('${escHtml(id)}')">✓ Guardar</button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="filtrarTablaUbicaciones()">Cancelar</button>
+  `;
+  const inp = document.getElementById(`ubica-edit-inp-${id}`);
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+async function guardarEdicionUbicacion(id) {
+  const inp = document.getElementById(`ubica-edit-inp-${id}`);
+  const nombre = (inp ? inp.value : '').trim().toUpperCase();
+  if (!nombre) {
+    showMsg('El nombre de la ubicación no puede estar vacío');
+    inp?.focus();
+    return;
+  }
+  try {
+    const res = await api(`/ubicaciones/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ nombre })
+    });
+    showMsg(res.message || 'Ubicación actualizada', 'ok');
+    await cargarModuloUbicaciones();
+  } catch (err) {
+    showMsg('Error actualizando ubicación: ' + err.message);
+  }
+}
+
+async function crearUbicacionDesdeModulo() {
+  const inp = document.getElementById('ubicaNuevoNombre');
+  const btn = document.getElementById('btnCrearUbicacionMod');
+  const nombre = (inp ? inp.value : '').trim().toUpperCase();
+  if (!nombre) {
+    showMsg('Escribe el nombre de la nueva ubicación');
+    inp?.focus();
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/ubicaciones', {
+      method: 'POST',
+      body: JSON.stringify({ nombre })
+    });
+    if (inp) inp.value = '';
+    showMsg(res.message || 'Ubicación creada', 'ok');
+    await cargarModuloUbicaciones();
+    inp?.focus();
+  } catch (err) {
+    showMsg('Error creando ubicación: ' + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function eliminarUbicacionModulo(id) {
+  const item = _ubicaItemsCache.find((u) => String(u.CODIGOU) === String(id));
+  const nombre = item ? item.NOMBRE : id;
+  if (!confirm(`¿Eliminar la ubicación "${nombre}"?`)) return;
+  try {
+    const res = await api(`/ubicaciones/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    showMsg(res.message || 'Ubicación eliminada', 'ok');
+    await cargarModuloUbicaciones();
+  } catch (err) {
+    showMsg('Error eliminando ubicación: ' + err.message);
+  }
+}
+
+// ==========================================
 // VENTAS POR UBICACIÓN
 // ==========================================
 let vuAuxCargado = false;
@@ -1917,6 +2153,11 @@ async function mostrarNotasInventario(addToHistory = true) {
       const provSel = document.getElementById('niProveedorCombo');
       if (provSel) {
         provSel.innerHTML = (res.proveedores || []).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
+      }
+      const ubSel = document.getElementById('niArtUbicacion');
+      if (ubSel) {
+        ubSel.innerHTML = '<option value="">-- Sin ubicación --</option>' +
+          (res.ubicaciones || []).map((u) => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
       }
       niAuxCargado = true;
     } catch (err) {
