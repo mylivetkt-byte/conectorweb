@@ -24,8 +24,11 @@ function writeEnv(updates) {
   fs.writeFileSync(ENV_PATH, lines.join('\n') + '\n', 'utf8');
 }
 
-// Clave maestra para acceder a configuración
-const ADMIN_PWD = process.env.ADMIN_CONFIG_PASSWORD || '369700';
+// Clave maestra para acceder a configuración (leída dinámicamente de .env / entorno)
+function getAdminPassword() {
+  const env = readEnv();
+  return String(env.ADMIN_CONFIG_PASSWORD || process.env.ADMIN_CONFIG_PASSWORD || '369700').trim();
+}
 const EMPRESAS_PATH = path.resolve(__dirname, '../../empresas.json');
 
 function readEmpresas() {
@@ -60,7 +63,8 @@ router.get('/config/empresas', (req, res) => {
 // POST /api/config/verificar-clave — valida la clave maestra
 router.post('/config/verificar-clave', (req, res) => {
   const { password } = req.body || {};
-  if (String(password).trim() === ADMIN_PWD) {
+  const ingresada = String(password ?? '').trim();
+  if (ingresada && ingresada === getAdminPassword()) {
     return res.json({ ok: true, autorizado: true });
   }
   return res.status(403).json({ ok: false, error: 'Contraseña de administrador incorrecta' });
@@ -154,7 +158,8 @@ router.post('/config/probar-cajas', async (req, res) => {
 // POST /api/config/empresas — guardar lista completa de empresas (requiere clave maestra)
 router.post('/config/empresas', (req, res) => {
   const { password, empresas } = req.body || {};
-  if (String(password).trim() !== ADMIN_PWD) {
+  const ingresada = String(password ?? '').trim();
+  if (!ingresada || ingresada !== getAdminPassword()) {
     return res.status(403).json({ ok: false, error: 'Contraseña de administrador incorrecta' });
   }
   if (!Array.isArray(empresas)) {

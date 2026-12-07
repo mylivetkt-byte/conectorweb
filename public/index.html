@@ -4330,6 +4330,32 @@
   </div>
 </div>
 
+<!-- Modal: Clave de Administrador para Configuración ODBC -->
+<div id="modalClaveConfig" class="modal-backdrop hidden" style="z-index:2100" onclick="if(event.target===this) cerrarModalClaveConfig()">
+  <div class="modal-qp-dialog" style="border-top: 6px solid #0f62fe; max-width: 400px" role="dialog" aria-modal="true" aria-labelledby="cfgModalTitle">
+    <div class="modal-qp-header">
+      <h3 id="cfgModalTitle" style="margin:0">🔒 Clave de Administrador</h3>
+      <button type="button" class="modal-qp-close" onclick="cerrarModalClaveConfig()" title="Cerrar">✕</button>
+    </div>
+    <form onsubmit="event.preventDefault(); confirmarClaveConfig();">
+      <div class="modal-qp-body" style="padding:18px; display:flex; flex-direction:column; gap:10px">
+        <p style="margin:0; font-size:13px; color:#64748b">Ingrese la clave maestra para acceder a la configuración ODBC y sedes.</p>
+        <div class="input-icon-container" style="position:relative">
+          <input type="password" id="cfgAdminPassInput" placeholder="Clave de administrador" autocomplete="current-password" style="width:100%; height:44px; padding:0 42px 0 12px; font-size:15px; border:1.5px solid #cbd5e1; border-radius:8px" />
+          <button type="button" class="btn-pwd-toggle" onclick="toggleCfgPassVis()" title="Mostrar / Ocultar clave" style="position:absolute; right:8px; top:50%; transform:translateY(-50%); background:transparent; border:none; cursor:pointer; color:#64748b; padding:6px">
+            👁️
+          </button>
+        </div>
+        <div id="cfgAdminPassError" class="hidden" style="font-size:12.5px; font-weight:600; color:#dc2626; background:#fef2f2; border:1px solid #fecaca; padding:8px 10px; border-radius:6px"></div>
+      </div>
+      <div class="modal-qp-footer" style="display:flex; justify-content:flex-end; gap:8px; padding:12px 18px">
+        <button type="button" class="btn-qp-cancel" onclick="cerrarModalClaveConfig()">Cancelar</button>
+        <button type="submit" id="cfgAdminPassBtn" class="btn-qp-save" style="background:linear-gradient(135deg,#0f62fe 0%,#0043ce 100%); box-shadow:0 4px 12px rgba(15,98,254,0.3)">Ingresar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Modal: Escáner de Código de Barras con Cámara -->
 <div id="modalEscanerCamara" class="modal-backdrop hidden" onclick="if(event.target===this) cerrarEscanerCamara()">
   <div class="modal-qp-dialog" style="border-top: 6px solid #0f62fe; max-width: 460px" role="dialog" aria-modal="true">
@@ -4350,6 +4376,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=6.5"></script>
+<script src="/app.js?v=6.6"></script>
 </body>
 </html>

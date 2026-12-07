@@ -176,6 +176,9 @@ function cambiarVista(vista, addToHistory = true) {
   }
   vistaActual = vista;
   ocultarTodasLasVistas();
+  if (vista === 'config') {
+    document.getElementById('loginCard')?.classList.add('hidden');
+  }
   const cardId = MAPA_VISTAS[vista];
   if (cardId) {
     const el = document.getElementById(cardId);
@@ -246,6 +249,7 @@ function setAuthUI() {
     if (userNameEl) userNameEl.textContent = localStorage.getItem('usuario') || 'Usuario';
     if (empNameEl) empNameEl.textContent = localStorage.getItem('empresaNombre') || 'Empresa';
   } else {
+    ocultarTodasLasVistas();
     if (loginCard) loginCard.classList.remove('hidden');
     if (sidebar) sidebar.classList.add('hidden');
     if (topbar) topbar.classList.add('hidden');
@@ -352,21 +356,84 @@ async function verificarEstadoDbLogin() {
 }
 
 let adminClaveSesion = '';
+let _pendingConfigAddToHistory = true;
 
-async function mostrarConfig(addToHistory = true) {
-  const clave = prompt('🔒 Ingrese la clave de administrador para configurar:');
-  if (!clave) return;
-  try {
-    await api('/config/verificar-clave', {
-      method: 'POST',
-      body: JSON.stringify({ password: clave.trim() })
-    });
-    adminClaveSesion = clave.trim();
-  } catch (err) {
-    showMsg('Acceso denegado: ' + (err.message || 'Contraseña incorrecta'));
+function mostrarConfig(addToHistory = true) {
+  _pendingConfigAddToHistory = addToHistory;
+  const modal = document.getElementById('modalClaveConfig');
+  const inp = document.getElementById('cfgAdminPassInput');
+  const errEl = document.getElementById('cfgAdminPassError');
+  if (!modal || !inp) return;
+
+  inp.value = '';
+  inp.type = 'password';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  modal.classList.remove('hidden');
+  setTimeout(() => inp.focus(), 60);
+}
+
+function cerrarModalClaveConfig() {
+  document.getElementById('modalClaveConfig')?.classList.add('hidden');
+}
+
+function toggleCfgPassVis() {
+  const inp = document.getElementById('cfgAdminPassInput');
+  if (!inp) return;
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+  inp.focus();
+}
+
+async function confirmarClaveConfig() {
+  const inp = document.getElementById('cfgAdminPassInput');
+  const errEl = document.getElementById('cfgAdminPassError');
+  const btn = document.getElementById('cfgAdminPassBtn');
+  const clave = (inp ? inp.value : '').trim();
+
+  if (!clave) {
+    if (errEl) {
+      errEl.textContent = 'Ingrese la contraseña de administrador.';
+      errEl.classList.remove('hidden');
+    }
+    inp?.focus();
     return;
   }
 
+  if (errEl) errEl.classList.add('hidden');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Verificando...';
+  }
+
+  try {
+    await api('/config/verificar-clave', {
+      method: 'POST',
+      body: JSON.stringify({ password: clave }),
+      silent: true
+    });
+    adminClaveSesion = clave;
+    cerrarModalClaveConfig();
+    await _abrirVistaConfig(_pendingConfigAddToHistory);
+  } catch (err) {
+    const msg = err.message || 'Contraseña incorrecta';
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    showMsg('Acceso denegado: ' + msg);
+    inp?.select();
+    inp?.focus();
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Ingresar';
+    }
+  }
+}
+
+async function _abrirVistaConfig(addToHistory = true) {
   cambiarVista('config', addToHistory);
   try {
     const cfg = await api('/config');
