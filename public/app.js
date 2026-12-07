@@ -2568,11 +2568,11 @@ async function consultarCierre() {
     const [res, efecD, credH, gastosH, otrasD, abonosH, ubicH] = await Promise.all([
       api('/cierre/resumen?' + p.toString()),
       api('/cierre/ventas_efectivo?' + p.toString() + '&detalle=1').catch(() => ({ rows: [] })),
-      api('/cierre/credito_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
-      api('/cierre/gastos_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/credito_historial?' + p.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/gastos_historial?' + p.toString()).catch(() => ({ historial: [] })),
       api('/cierre/otras_formas_detalle?' + p.toString()).catch(() => ({ detalle: [] })),
-      api('/cierre/abonos_historial?' + pBase.toString()).catch(() => ({ historial: [] })),
-      api('/cierre/ubicaciones?' + pBase.toString()).catch(() => ({ ubicaciones: [] })),
+      api('/cierre/abonos_historial?' + p.toString()).catch(() => ({ historial: [] })),
+      api('/cierre/ubicaciones?' + p.toString()).catch(() => ({ ubicaciones: [] })),
     ]);
 
     _cierreData = {

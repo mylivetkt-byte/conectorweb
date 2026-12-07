@@ -261,21 +261,24 @@ router.get('/cierre/credito', async (req, res) => {
   }
 });
 
-// GET /api/cierre/ubicaciones?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD
+// GET /api/cierre/ubicaciones?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&caja=X&usuario=Y
 // Venta por ubicacion desde TRANSA_ARTICULO (agrupado por UBICACION)
 router.get('/cierre/ubicaciones', async (req, res) => {
   try {
-    const { fecha_inicio, fecha_fin, caja } = req.query;
+    const { fecha_inicio, fecha_fin, caja, usuario } = req.query;
     if (!fecha_inicio || !fecha_fin) {
       return res.status(400).json({ error: 'fecha_inicio y fecha_fin requeridos' });
     }
     const f1 = sqlStr(fecha_inicio);
     const f2 = sqlStr(fecha_fin);
     const f2e = sqlStr(new Date(new Date(f2).getTime() + 86400000).toISOString().split('T')[0]);
+    const esMulti = Boolean(getTargetCajas(caja || ''));
+    const c = (!esMulti && caja) ? `AND V_CAJA = '${sqlStr(caja)}'` : '';
+    const u = usuario ? `AND UPPER(TRIM(V_USUARIO)) = UPPER('${sqlStr(usuario)}')` : '';
 
     const { multi, results } = await runAcrossCajas(caja || '', async (qFn) => {
       return await qFn(
-        `SELECT UBICACION, SUM(TOTAL) AS col FROM TRANSA_ARTICULO WHERE VFECHA >= '${f1}' AND VFECHA < '${f2e}' GROUP BY UBICACION ORDER BY UBICACION`
+        `SELECT UBICACION, SUM(TOTAL) AS col FROM TRANSA_ARTICULO WHERE VFECHA >= '${f1}' AND VFECHA < '${f2e}' ${c} ${u} GROUP BY UBICACION ORDER BY UBICACION`
       ).catch(() => []);
     });
     if (!multi) {
@@ -320,22 +323,25 @@ router.get('/cierre/credito_historial', async (req, res) => {
   }
 });
 
-// GET /api/cierre/gastos_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X
-// Historial de gastos por cliente
+// GET /api/cierre/gastos_historial?fecha_inicio=YYYY-MM-DD&fecha_fin=YYYY-MM-DD&cliente=X&caja=Y&usuario=Z
+// Historial de gastos
 router.get('/cierre/gastos_historial', async (req, res) => {
   try {
-    const { fecha_inicio, fecha_fin, cliente, caja } = req.query;
+    const { fecha_inicio, fecha_fin, cliente, caja, usuario } = req.query;
     if (!fecha_inicio || !fecha_fin) {
       return res.status(400).json({ error: 'fecha_inicio y fecha_fin requeridos' });
     }
     const f1 = sqlStr(fecha_inicio);
     const f2 = sqlStr(fecha_fin);
     const f2e = sqlStr(new Date(new Date(f2).getTime() + 86400000).toISOString().split('T')[0]);
-    const c = cliente ? `AND USUARIO = '${sqlStr(cliente)}'` : '';
+    const usrFilter = usuario || cliente;
+    const u = usrFilter ? `AND UPPER(TRIM(USUARIO)) = UPPER('${sqlStr(usrFilter)}')` : '';
+    const esMulti = Boolean(getTargetCajas(caja || ''));
+    const c = (!esMulti && caja) ? `AND CAJA = '${sqlStr(caja)}'` : '';
 
     const { results } = await runAcrossCajas(caja || '', async (qFn, cajaNom) => {
       const rows = await qFn(
-        `SELECT DESCRIPCIONSALIDA, VALORSALIDA, FECHA, TIPODEGASTO, CAJA, USUARIO FROM gastos WHERE FECHA >= '${f1}' AND FECHA < '${f2e}' ${c}`
+        `SELECT DESCRIPCIONSALIDA, VALORSALIDA, FECHA, TIPODEGASTO, CAJA, USUARIO FROM gastos WHERE FECHA >= '${f1}' AND FECHA < '${f2e}' ${c} ${u}`
       ).catch(() => []);
       return cajaNom ? rows.map(r => ({ ...r, CAJA: cajaNom })) : rows;
     });
