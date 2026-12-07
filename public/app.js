@@ -2576,6 +2576,8 @@ async function consultarCierre() {
     ]);
 
     _cierreData = {
+      resumen: res,
+      filtros: { fi, ff, caja: caja || 'Todas', usuario: usuario || 'Todos' },
       ventas_efectivo: efecD.rows || [],
       credito: credH.historial || [],
       otras_formas_detalle: otrasD.detalle || [],
@@ -2583,6 +2585,8 @@ async function consultarCierre() {
       gastos: gastosH.historial || [],
       ubicaciones: ubicH.ubicaciones || [],
     };
+    const btnPdf = document.getElementById('btnImprimirCierrePdf');
+    if (btnPdf) btnPdf.disabled = false;
 
     // Renderizar tabla de filas estilo original
     const tbody = document.getElementById('cierreFilas');
@@ -2617,6 +2621,155 @@ async function consultarCierre() {
   } catch (err) {
     showMsg('Error consultando cierre: ' + err.message);
   }
+}
+
+function imprimirResumenCierrePdf() {
+  if (!_cierreData || !_cierreData.resumen) {
+    showMsg('Primero consulta el Cierre Diario para generar el PDF');
+    return;
+  }
+
+  const r = _cierreData.resumen || {};
+  const f = _cierreData.filtros || {};
+  const empresa = localStorage.getItem('empresaNombre') || 'ConectorWeb';
+  const gastos = _cierreData.gastos || [];
+  const otras = _cierreData.otras_formas_detalle || [];
+  const ubicas = _cierreData.ubicaciones || [];
+
+  const resumenRows = [
+    ['VENTA DE CONTADO', fmtMoneda(r.venta_contado), false, false],
+    ['VENTA CREDITO', fmtMoneda(r.venta_credito), false, false],
+    ['DEVOLUCIONES', fmtMoneda(r.devoluciones), false, false],
+    ['PAGO CREDITO EFECTIVO (ABONOS)', fmtMoneda(r.abonos), false, false],
+    ['OTRAS FORMAS DE PAGO', fmtMoneda(r.otras_formas), false, false],
+    ['GASTOS', fmtMoneda(r.gastos), false, true],
+    ['TOTAL VENTA', fmtMoneda(r.total_venta), true, false],
+    ['DESCUENTO', fmtMoneda(r.descuento || 0), false, false],
+    ['TOTAL EFECTIVO', fmtMoneda(r.total_efectivo), true, false],
+  ];
+
+  const resumenHtml = resumenRows.map(([lbl, val, bold, red]) => `
+    <tr class="${bold ? 'row-bold' : ''}">
+      <td>${escHtml(lbl)}</td>
+      <td class="num ${red ? 'txt-red' : ''}">${escHtml(val)}</td>
+    </tr>
+  `).join('');
+
+  const gastosTotal = gastos.reduce((s, g) => s + (Number(g.VALORSALIDA) || 0), 0);
+  const gastosHtml = gastos.length
+    ? gastos.map((g) => `
+        <tr>
+          <td>${escHtml((g.DESCRIPCIONSALIDA || g.NUMEROGASTO || 'Gasto').toString().trim())}</td>
+          <td>${escHtml((g.CAJA || '').toString().trim())}</td>
+          <td>${escHtml((g.USUARIO || '').toString().trim())}</td>
+          <td class="num txt-red">${fmtMoneda(g.VALORSALIDA || 0)}</td>
+        </tr>
+      `).join('') + `<tr class="row-bold"><td colspan="3">TOTAL GASTOS</td><td class="num txt-red">${fmtMoneda(gastosTotal)}</td></tr>`
+    : '<tr><td colspan="4" class="empty">Sin gastos registrados en el periodo.</td></tr>';
+
+  const otrasTotal = otras.reduce((s, o) => s + (Number(o.TOTAL) || 0), 0);
+  const otrasHtml = otras.length
+    ? otras.map((o) => `
+        <tr>
+          <td>${escHtml((o.FORMA_PAGO || 'OTRA').toString().trim())}</td>
+          <td class="num">${fmtMoneda(o.TOTAL || 0)}</td>
+        </tr>
+      `).join('') + `<tr class="row-bold"><td>TOTAL OTRAS FORMAS DE PAGO</td><td class="num">${fmtMoneda(otrasTotal)}</td></tr>`
+    : '<tr><td colspan="2" class="empty">Sin otras formas de pago registradas.</td></tr>';
+
+  const ubicaTotal = ubicas.reduce((s, u) => s + (Number(u.TOTAL) || 0), 0);
+  const ubicaCant = ubicas.reduce((s, u) => s + (Number(u.CANTIDAD) || 0), 0);
+  const ubicaHtml = ubicas.length
+    ? ubicas.map((u) => `
+        <tr>
+          <td>${escHtml((u.UBICACION || 'SIN UBICACIÓN').toString().trim())}</td>
+          <td class="num">${fmtNum(u.CANTIDAD || 0)}</td>
+          <td class="num">${fmtMoneda(u.TOTAL || 0)}</td>
+        </tr>
+      `).join('') + `<tr class="row-bold"><td>TOTAL VENTAS POR UBICACIÓN</td><td class="num">${fmtNum(ubicaCant)}</td><td class="num">${fmtMoneda(ubicaTotal)}</td></tr>`
+    : '<tr><td colspan="3" class="empty">Sin ventas por ubicación registradas.</td></tr>';
+
+  const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Resumen Cierre Diario - ${escHtml(empresa)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 20px; font-size: 12px; }
+    .hdr { border-bottom: 2px solid #0f62fe; padding-bottom: 10px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+    .hdr h1 { margin: 0 0 4px 0; font-size: 18px; color: #0f62fe; }
+    .meta { font-size: 11px; color: #475569; line-height: 1.45; }
+    h2 { font-size: 13px; margin: 16px 0 6px 0; color: #1e293b; text-transform: uppercase; letter-spacing: 0.4px; border-left: 4px solid #0f62fe; padding-left: 8px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; font-size: 11px; color: #334155; text-transform: uppercase; }
+    .num { text-align: right; white-space: nowrap; }
+    .row-bold td { font-weight: 700; background: #f8fafc; border-top: 1.5px solid #cbd5e1; font-size: 12.5px; }
+    .txt-red { color: #dc2626; }
+    .empty { text-align: center; color: #64748b; padding: 10px; font-style: italic; }
+    @media print {
+      body { margin: 10mm; }
+      @page { size: letter portrait; margin: 10mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h1>Resumen de Cierre Diario</h1>
+      <div class="meta"><strong>${escHtml(empresa)}</strong></div>
+    </div>
+    <div class="meta" style="text-align:right">
+      <div><strong>Periodo:</strong> ${escHtml(f.fi || '')} al ${escHtml(f.ff || '')}</div>
+      <div><strong>Caja:</strong> ${escHtml(f.caja || 'Todas')} &nbsp;|&nbsp; <strong>Usuario:</strong> ${escHtml(f.usuario || 'Todos')}</div>
+      <div><strong>Generado:</strong> ${escHtml(new Date().toLocaleString('es-CO'))}</div>
+    </div>
+  </div>
+
+  <h2>Resumen General</h2>
+  <table>
+    <tbody>${resumenHtml}</tbody>
+  </table>
+
+  <h2>Detalle de Gastos</h2>
+  <table>
+    <thead>
+      <tr><th>Concepto / Comprobante</th><th>Caja</th><th>Usuario</th><th class="num">Valor</th></tr>
+    </thead>
+    <tbody>${gastosHtml}</tbody>
+  </table>
+
+  <h2>Otras Formas de Pago</h2>
+  <table>
+    <thead>
+      <tr><th>Forma de Pago</th><th class="num">Total</th></tr>
+    </thead>
+    <tbody>${otrasHtml}</tbody>
+  </table>
+
+  <h2>Ventas por Ubicación</h2>
+  <table>
+    <thead>
+      <tr><th>Ubicación</th><th class="num">Cantidad</th><th class="num">Total</th></tr>
+    </thead>
+    <tbody>${ubicaHtml}</tbody>
+  </table>
+
+  <script>
+    window.onload = function () { setTimeout(function () { window.print(); }, 250); };
+  <\/script>
+</body>
+</html>`;
+
+  const win = window.open('', '_blank', 'width=900,height=700');
+  if (!win) {
+    showMsg('El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para generar el PDF.');
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
 }
 
 // ==========================================
