@@ -1,6 +1,6 @@
 const express = require('express');
 const XLSX = require('xlsx');
-const { query } = require('../db/hfsql');
+const { query, queryAcrossCajas, getCajasOdbcForEmpresa } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -22,15 +22,15 @@ function sanitizeRows(rows) {
 router.get('/auxiliares', async (req, res) => {
   try {
     const [cajasRows, tiposRows, usuariosRows, ultimosRows] = await Promise.all([
-      query("SELECT DISTINCT CAJA FROM gastos WHERE CAJA IS NOT NULL AND CAJA <> ''").catch(() => []),
-      query("SELECT DISTINCT TIPODEGASTO FROM gastos WHERE TIPODEGASTO IS NOT NULL AND TIPODEGASTO <> ''").catch(() => []),
-      query("SELECT DISTINCT USUARIO FROM gastos WHERE USUARIO IS NOT NULL AND USUARIO <> ''").catch(() => []),
-      query("SELECT TOP 10 NUMEROGASTO FROM gastos ORDER BY IDgastos DESC").catch(() => [])
+      queryAcrossCajas("SELECT DISTINCT CAJA FROM gastos WHERE CAJA IS NOT NULL AND CAJA <> ''").catch(() => []),
+      queryAcrossCajas("SELECT DISTINCT TIPODEGASTO FROM gastos WHERE TIPODEGASTO IS NOT NULL AND TIPODEGASTO <> ''").catch(() => []),
+      queryAcrossCajas("SELECT DISTINCT USUARIO FROM gastos WHERE USUARIO IS NOT NULL AND USUARIO <> ''").catch(() => []),
+      queryAcrossCajas("SELECT TOP 10 NUMEROGASTO FROM gastos ORDER BY IDgastos DESC").catch(() => [])
     ]);
 
-    const cajas = Array.from(new Set(
-      (cajasRows || []).map(r => (r.CAJA || '').trim()).filter(Boolean)
-    )).sort();
+    const cajasSet = new Set((cajasRows || []).map(r => (r.CAJA || '').trim()).filter(Boolean));
+    getCajasOdbcForEmpresa().forEach(c => { if (c.nombre) cajasSet.add(c.nombre.trim()); });
+    const cajas = Array.from(cajasSet).sort();
 
     const tiposGasto = Array.from(new Set(
       (tiposRows || []).map(r => (r.TIPODEGASTO || '').trim()).filter(Boolean)
@@ -93,7 +93,8 @@ router.get('/', async (req, res) => {
       whereClauses.push(`FECHA <= '${ff} 23:59:59'`);
     }
 
-    if (caja && caja.trim()) {
+    const esMulti = getCajasOdbcForEmpresa().length > 0;
+    if (!esMulti && caja && caja.trim()) {
       const c = sqlStr(caja.trim());
       whereClauses.push(`CAJA = '${c}'`);
     }
@@ -133,19 +134,25 @@ router.get('/', async (req, res) => {
       FROM gastos
       ${whereStr}
       ORDER BY FECHA DESC, IDgastos DESC
-      LIMIT ${lim} OFFSET ${off}
+      LIMIT ${esMulti ? (lim + off) : lim} OFFSET ${esMulti ? 0 : off}
     `;
 
     const [kpiRows, rows] = await Promise.all([
-      query(sqlKpi).catch(() => [{ TOTAL_REGISTROS: 0, TOTAL_VALOR: 0 }]),
-      query(sqlRows)
+      queryAcrossCajas(sqlKpi, [], caja).catch(() => [{ TOTAL_REGISTROS: 0, TOTAL_VALOR: 0 }]),
+      queryAcrossCajas(sqlRows, [], caja)
     ]);
 
-    const totalRegistros = Number(kpiRows[0]?.TOTAL_REGISTROS || 0);
-    const totalValor = Number(kpiRows[0]?.TOTAL_VALOR || 0);
+    const totalRegistros = (kpiRows || []).reduce((s, r) => s + (Number(r.TOTAL_REGISTROS) || 0), 0);
+    const totalValor = (kpiRows || []).reduce((s, r) => s + (Number(r.TOTAL_VALOR) || 0), 0);
     const promedio = totalRegistros > 0 ? (totalValor / totalRegistros) : 0;
 
-    const items = sanitizeRows(rows).map(r => ({
+    let sortedRows = sanitizeRows(rows);
+    if (esMulti) {
+      sortedRows.sort((a, b) => String(b.FECHA || '').localeCompare(String(a.FECHA || '')));
+      sortedRows = sortedRows.slice(off, off + lim);
+    }
+
+    const items = sortedRows.map(r => ({
       ...r,
       VALORSALIDA: Number(r.VALORSALIDA || 0),
       FECHA_STR: r.FECHA ? String(r.FECHA).substring(0, 10) : '',
@@ -188,7 +195,8 @@ router.get('/exportar-excel', async (req, res) => {
       whereClauses.push(`FECHA <= '${ff} 23:59:59'`);
     }
 
-    if (caja && caja.trim()) {
+    const esMulti = getCajasOdbcForEmpresa().length > 0;
+    if (!esMulti && caja && caja.trim()) {
       const c = sqlStr(caja.trim());
       whereClauses.push(`CAJA = '${c}'`);
     }
