@@ -2677,17 +2677,15 @@ function imprimirResumenCierrePdf() {
       `).join('') + `<tr class="row-bold"><td>TOTAL OTRAS FORMAS DE PAGO</td><td class="num">${fmtMoneda(otrasTotal)}</td></tr>`
     : '<tr><td colspan="2" class="empty">Sin otras formas de pago registradas.</td></tr>';
 
-  const ubicaTotal = ubicas.reduce((s, u) => s + (Number(u.TOTAL) || 0), 0);
-  const ubicaCant = ubicas.reduce((s, u) => s + (Number(u.CANTIDAD) || 0), 0);
+  const ubicaTotal = ubicas.reduce((s, u) => s + (Number(u.col ?? u.TOTAL) || 0), 0);
   const ubicaHtml = ubicas.length
     ? ubicas.map((u) => `
         <tr>
           <td>${escHtml((u.UBICACION || 'SIN UBICACIÓN').toString().trim())}</td>
-          <td class="num">${fmtNum(u.CANTIDAD || 0)}</td>
-          <td class="num">${fmtMoneda(u.TOTAL || 0)}</td>
+          <td class="num">${fmtMoneda(u.col ?? u.TOTAL ?? 0)}</td>
         </tr>
-      `).join('') + `<tr class="row-bold"><td>TOTAL VENTAS POR UBICACIÓN</td><td class="num">${fmtNum(ubicaCant)}</td><td class="num">${fmtMoneda(ubicaTotal)}</td></tr>`
-    : '<tr><td colspan="3" class="empty">Sin ventas por ubicación registradas.</td></tr>';
+      `).join('') + `<tr class="row-bold"><td>TOTAL VENTAS POR UBICACIÓN</td><td class="num">${fmtMoneda(ubicaTotal)}</td></tr>`
+    : '<tr><td colspan="2" class="empty">Sin ventas por ubicación registradas.</td></tr>';
 
   const html = `<!DOCTYPE html>
 <html lang="es">
@@ -2751,7 +2749,7 @@ function imprimirResumenCierrePdf() {
   <h2>Ventas por Ubicación</h2>
   <table>
     <thead>
-      <tr><th>Ubicación</th><th class="num">Cantidad</th><th class="num">Total</th></tr>
+      <tr><th>Ubicación</th><th class="num">Total</th></tr>
     </thead>
     <tbody>${ubicaHtml}</tbody>
   </table>
