@@ -1934,6 +1934,12 @@
               <option value="">Todas las ubicaciones</option>
             </select>
           </div>
+          <div id="artFiltroCajaWrap" class="hidden">
+            <label>Ver Caja (BD)</label>
+            <select id="artFiltroCaja" onchange="cargarArticulos()">
+              <option value="">BD Principal</option>
+            </select>
+          </div>
           <div>
             <label>Tipo de Producto</label>
             <select id="artFiltroTipo" onchange="filtrarArticulosLocal()">
@@ -4487,6 +4493,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=7.0"></script>
+<script src="/app.js?v=7.1"></script>
 </body>
 </html>

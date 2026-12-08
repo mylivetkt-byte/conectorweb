@@ -74,8 +74,9 @@ router.get('/aux', async (req, res) => {
     });
 
     const proveedores = Array.from(setProvs).sort();
+    const cajas = getCajasOdbcForEmpresa().map(c => c.nombre);
 
-    res.json({ ok: true, ubicaciones, proveedores });
+    res.json({ ok: true, ubicaciones, proveedores, cajas });
   } catch (err) {
     console.error('[articulos] ERROR aux:', err.message);
     res.status(500).json({ error: err.message });
@@ -100,10 +101,10 @@ router.post('/proveedor', async (req, res) => {
   }
 });
 
-// GET /api/articulos - listar artículos con filtro opcional
+// GET /api/articulos - listar artículos con filtro opcional (soporta ?caja=X)
 router.get('/', async (req, res) => {
   try {
-    const { q } = req.query;
+    const { q, caja } = req.query;
     let sql = 'SELECT * FROM ARTICULOS';
     if (q && q.trim()) {
       const term = sqlStr(q.trim());
@@ -111,7 +112,14 @@ router.get('/', async (req, res) => {
     }
     sql += ' ORDER BY NOMBRE';
 
-    const rows = await query(sql);
+    let rows;
+    if (caja && String(caja).trim()) {
+      const target = String(caja).trim().toLowerCase();
+      const match = getCajasOdbcForEmpresa().find(c => String(c.nombre || '').trim().toLowerCase() === target);
+      rows = match ? await queryWithOdbc(match.odbc, sql) : await query(sql);
+    } else {
+      rows = await query(sql);
+    }
     const safe = rows.map(r => {
       const o = {};
       for (const k of Object.keys(r)) {

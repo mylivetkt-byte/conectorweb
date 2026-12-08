@@ -1000,6 +1000,20 @@ async function cargarAuxiliaresArticulos() {
         (res.proveedores || []).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('');
       if (prevP) modalProv.value = prevP;
     }
+    const cajaWrap = document.getElementById('artFiltroCajaWrap');
+    const cajaSel = document.getElementById('artFiltroCaja');
+    const cajas = res.cajas || [];
+    if (cajaWrap && cajaSel) {
+      if (cajas.length > 0) {
+        const prevC = cajaSel.value;
+        cajaSel.innerHTML = '<option value="">BD Principal</option>' +
+          cajas.map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
+        if (prevC) cajaSel.value = prevC;
+        cajaWrap.classList.remove('hidden');
+      } else {
+        cajaWrap.classList.add('hidden');
+      }
+    }
     articulosAuxCargados = true;
   } catch (err) {
     console.warn('Error cargando auxiliares artículos:', err.message);
@@ -1040,8 +1054,13 @@ function refrescarCombosUbicacion(ubicaciones = []) {
 
 async function cargarArticulos() {
   const q = (document.getElementById('artSearch')?.value || '').trim();
+  const caja = (document.getElementById('artFiltroCaja')?.value || '').trim();
   try {
-    const url = q ? `/articulos?q=${encodeURIComponent(q)}` : '/articulos';
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    if (caja) p.set('caja', caja);
+    const qs = p.toString();
+    const url = qs ? `/articulos?${qs}` : '/articulos';
     const res = await api(url);
     articulosCache = res.articulos || [];
     filtrarArticulosLocal();
