@@ -214,7 +214,24 @@ router.post('/', async (req, res) => {
       }
     }
 
-    const sql = `INSERT INTO ARTICULOS (${campos.join(', ')}) VALUES (${valores.join(', ')})`;
+    const insertCols = [];
+    const insertVals = [];
+    let existingCols = null;
+    try {
+      const sample = await query('SELECT TOP 1 * FROM ARTICULOS');
+      if (sample && sample[0]) {
+        existingCols = new Set(Object.keys(sample[0]).map(k => k.toUpperCase()));
+      }
+    } catch (_) {}
+
+    for (let i = 0; i < campos.length; i++) {
+      if (!existingCols || existingCols.has(campos[i].toUpperCase())) {
+        insertCols.push(campos[i]);
+        insertVals.push(valores[i]);
+      }
+    }
+
+    const sql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
     await executeWriteAcrossCajas(sql);
 
     // Obtener el registro recién creado
@@ -227,8 +244,8 @@ router.post('/', async (req, res) => {
 
     res.json({ ok: true, message: 'Artículo creado correctamente', articulo: safe });
   } catch (err) {
-    console.error('[articulos] ERROR create:', err.message, err.stack);
-    res.status(500).json({ error: err.message, stack: err.stack });
+    console.error('[articulos] ERROR create:', err.message, err.odbcErrors || '', err.stack);
+    res.status(500).json({ error: err.message, odbcErrors: err.odbcErrors || null });
   }
 });
 
