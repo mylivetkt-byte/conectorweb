@@ -141,7 +141,8 @@ router.post('/', async (req, res) => {
     const body = req.body;
     const nombre = (body.NOMBRE || '').trim();
     const codigo = (body.CODIGOA || '').trim();
-    const barras = (body.BARRAS || '').trim();
+    const rawBarras = String(body.BARRAS ?? '').trim();
+    const barras = (rawBarras && rawBarras.toLowerCase() !== 'null') ? rawBarras : '';
     if (!nombre) {
       return res.status(400).json({ error: 'El NOMBRE es requerido' });
     }
@@ -181,8 +182,8 @@ router.post('/', async (req, res) => {
 
     const valores = [
       "'" + sqlStr(codigo) + "'",
-      body.CODDIBAL !== undefined && body.CODDIBAL !== '' ? "'" + sqlStr(body.CODDIBAL) + "'" : "'" + sqlStr(codigo) + "'",
-      body.BARRAS !== undefined && body.BARRAS !== '' ? "'" + sqlStr(body.BARRAS) + "'" : "NULL",
+      body.CODDIBAL !== undefined && body.CODDIBAL !== '' && String(body.CODDIBAL).trim().toLowerCase() !== 'null' ? "'" + sqlStr(String(body.CODDIBAL).trim()) + "'" : "'" + sqlStr(codigo) + "'",
+      barras ? "'" + sqlStr(barras) + "'" : "NULL",
       "'" + sqlStr(nombre) + "'",
       body.proveedor !== undefined ? "'" + sqlStr(body.proveedor) + "'" : "''",
       sqlNum(body.COMPRA, 0),
