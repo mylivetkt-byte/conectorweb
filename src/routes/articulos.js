@@ -245,7 +245,30 @@ router.post('/', async (req, res) => {
     }
 
     const sql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
-    await executeWriteAcrossCajas(sql);
+    await query(sql);
+
+    // Replicar en cajas separadas verificando antes que CODIGOA no exista ya en esa caja
+    const cajas = getCajasOdbcForEmpresa();
+    if (cajas && cajas.length > 0) {
+      const mainNorm = normOdbc(resolveConnectionString(getCurrentEmpresaId()));
+      const vistos = new Set(mainNorm ? [mainNorm] : []);
+      const unicas = [];
+      for (const c of cajas) {
+        const k = normOdbc(c.odbc);
+        if (!k || vistos.has(k)) continue;
+        vistos.add(k);
+        unicas.push(c);
+      }
+      await Promise.all(unicas.map(async (c) => {
+        try {
+          const ya = await queryWithOdbc(c.odbc, `SELECT TOP 1 CODIGOA FROM ARTICULOS WHERE CODIGOA = '${sqlStr(codigo)}'`).catch(() => []);
+          if (ya && ya.length > 0) return;
+          await queryWithOdbc(c.odbc, sql);
+        } catch (e) {
+          console.error(`[articulos] Error replicando creación en caja ${c.nombre}:`, e.message);
+        }
+      }));
+    }
 
     // Obtener el registro recién creado
     const created = await query(`SELECT * FROM ARTICULOS WHERE CODIGOA = '${sqlStr(codigo)}'`);
