@@ -1,4 +1,4 @@
-const CACHE_NAME = 'conectorweb-shell-v9';
+const CACHE_NAME = 'conectorweb-shell-v10';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

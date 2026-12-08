@@ -1,12 +1,25 @@
 const express = require('express');
-const { query, queryWithOdbc, getCajasOdbcForEmpresa } = require('../db/hfsql');
+const { query, queryWithOdbc, getCajasOdbcForEmpresa, resolveConnectionString, getCurrentEmpresaId } = require('../db/hfsql');
 const router = express.Router();
+
+function normOdbc(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
 
 async function executeWriteAcrossCajas(sql, params = []) {
   const mainRes = await query(sql, params);
   const cajas = getCajasOdbcForEmpresa();
   if (cajas && cajas.length > 0) {
-    await Promise.all(cajas.map(async (c) => {
+    const mainNorm = normOdbc(resolveConnectionString(getCurrentEmpresaId()));
+    const vistos = new Set(mainNorm ? [mainNorm] : []);
+    const unicas = [];
+    for (const c of cajas) {
+      const k = normOdbc(c.odbc);
+      if (!k || vistos.has(k)) continue;
+      vistos.add(k);
+      unicas.push(c);
+    }
+    await Promise.all(unicas.map(async (c) => {
       try {
         await queryWithOdbc(c.odbc, sql, params);
       } catch (e) {

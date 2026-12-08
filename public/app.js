@@ -1213,6 +1213,12 @@ function calcularUtilidad() {
 }
 
 async function guardarArticulo() {
+  const btn = document.getElementById('btnGuardarArticulo');
+  if (btn && btn.disabled) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Guardando...';
+  }
   const body = {
     ACODIGO: document.getElementById('artACODIGO').value || undefined,
     CODIGOA: document.getElementById('artCODIGOA').value.trim(),
@@ -1250,6 +1256,11 @@ async function guardarArticulo() {
     await cargarArticulos();
   } catch (err) {
     showMsg('Error guardando artículo: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✔ Guardar';
+    }
   }
 }
 
