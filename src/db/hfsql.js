@@ -159,7 +159,12 @@ async function queryAcrossCajas(sqlText, params = [], cajaFilter = '') {
   return results.flat();
 }
 
+function normOdbc(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 // Ejecuta una consulta de ESCRITURA (INSERT/UPDATE/DELETE) en la BD principal y en todas las cajas
+// Evita duplicados: si una caja tiene el mismo ODBC que la BD principal, no se ejecuta dos veces
 async function executeWriteAcrossCajas(sqlText, params = []) {
   let mainRes;
   try {
@@ -172,7 +177,16 @@ async function executeWriteAcrossCajas(sqlText, params = []) {
   if (cajas && cajas.length > 0) {
     const { addPendingOperation } = require('./cajasQueue');
     const empresaId = getCurrentEmpresaId();
-    await Promise.all(cajas.map(async (c) => {
+    const mainNorm = normOdbc(resolveConnectionString(empresaId));
+    const vistos = new Set(mainNorm ? [mainNorm] : []);
+    const unicas = [];
+    for (const c of cajas) {
+      const k = normOdbc(c.odbc);
+      if (!k || vistos.has(k)) continue;
+      vistos.add(k);
+      unicas.push(c);
+    }
+    await Promise.all(unicas.map(async (c) => {
       try {
         await queryWithOdbc(c.odbc, sqlText, params);
       } catch (e) {
