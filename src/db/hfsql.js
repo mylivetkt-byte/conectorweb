@@ -159,6 +159,7 @@ async function queryAcrossCajas(sqlText, params = [], cajaFilter = '') {
   return results.flat();
 }
 
+// Normaliza cadena ODBC para comparaciones (insensible a espacios/mayúsculas)
 function normOdbc(s) {
   return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -230,5 +231,6 @@ module.exports = {
   runWithEmpresaContext,
   getEmpresasMap,
   getCurrentEmpresaId,
-  getCajasOdbcForEmpresa
+  getCajasOdbcForEmpresa,
+  normOdbc
 };

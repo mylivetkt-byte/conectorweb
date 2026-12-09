@@ -1,5 +1,5 @@
 const express = require('express');
-const { query, queryWithOdbc, getCajasOdbcForEmpresa, resolveConnectionString, getCurrentEmpresaId, executeWriteAcrossCajas } = require('../db/hfsql');
+const { query, queryWithOdbc, getCajasOdbcForEmpresa, resolveConnectionString, getCurrentEmpresaId, executeWriteAcrossCajas, normOdbc } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
