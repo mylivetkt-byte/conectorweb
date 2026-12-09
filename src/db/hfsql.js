@@ -126,7 +126,11 @@ async function queryWithOdbc(odbcStr, sqlText, params = []) {
   const connection = await connectionPools[key];
   return await new Promise((resolve, reject) => {
     connection.query(sqlText, params, (err, result) => {
-      if (err) return reject(err);
+      if (err) {
+        // Si falla la query, invalidar la conexión en el pool para que la próxima vez cree una nueva
+        delete connectionPools[key];
+        return reject(err);
+      }
       resolve(Array.isArray(result) ? result : (result && result.rows) || []);
     });
   });
