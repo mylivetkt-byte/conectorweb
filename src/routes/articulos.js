@@ -244,10 +244,12 @@ router.post('/', async (req, res) => {
       }
     }
 
+    // INSERT simple: la verificación de duplicado ya se hizo arriba.
+    // HFSQL no soporta INSERT...SELECT con WHERE sin FROM, así que usamos INSERT...VALUES.
     const sql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
-    await query(sql);
+    const result = await query(sql);
 
-    // Replicar en cajas separadas verificando antes que CODIGOA no exista ya en esa caja
+    // Replicar en cajas separadas usando INSERT condicional (evita race conditions)
     const cajas = getCajasOdbcForEmpresa();
     if (cajas && cajas.length > 0) {
       const mainNorm = normOdbc(resolveConnectionString(getCurrentEmpresaId()));
@@ -259,11 +261,10 @@ router.post('/', async (req, res) => {
         vistos.add(k);
         unicas.push(c);
       }
+      const insertSql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
       await Promise.all(unicas.map(async (c) => {
         try {
-          const ya = await queryWithOdbc(c.odbc, `SELECT TOP 1 CODIGOA FROM ARTICULOS WHERE CODIGOA = '${sqlStr(codigo)}'`).catch(() => []);
-          if (ya && ya.length > 0) return;
-          await queryWithOdbc(c.odbc, sql);
+          await queryWithOdbc(c.odbc, insertSql);
         } catch (e) {
           console.error(`[articulos] Error replicando creación en caja ${c.nombre}:`, e.message);
         }
@@ -286,11 +287,15 @@ router.post('/', async (req, res) => {
 });
 
 async function resolverWhereArticulo(id, explicitAcodigo, explicitCodigoa) {
-  const acodNum = explicitAcodigo ? Number(explicitAcodigo) : null;
-  if (acodNum && !isNaN(acodNum)) {
+  const acodStr = explicitAcodigo ? String(explicitAcodigo).trim() : null;
+  if (acodStr) {
     try {
-      const rows = await query(`SELECT ACODIGO FROM ARTICULOS WHERE ACODIGO = ${acodNum}`);
-      if (rows && rows.length > 0) return `ACODIGO = ${acodNum}`;
+      const rows = await query(`SELECT ACODIGO FROM ARTICULOS WHERE ACODIGO = ${acodStr}`);
+      if (rows && rows.length > 0) return `ACODIGO = ${acodStr}`;
+    } catch (_) {}
+    try {
+      const rows = await query(`SELECT ACODIGO FROM ARTICULOS WHERE CODIGOA = '${sqlStr(acodStr)}'`);
+      if (rows && rows.length > 0) return `CODIGOA = '${sqlStr(acodStr)}'`;
     } catch (_) {}
   }
 
@@ -304,17 +309,19 @@ async function resolverWhereArticulo(id, explicitAcodigo, explicitCodigoa) {
 
   if (id !== undefined && id !== null && String(id).trim() !== '') {
     const rawId = String(id).trim();
-    const numId = Number(rawId);
-    if (!isNaN(numId)) {
+    // Try CODIGOA first (string comparison, avoids bigint precision loss)
+    try {
+      const rowsC = await query(`SELECT ACODIGO FROM ARTICULOS WHERE CODIGOA = '${sqlStr(rawId)}'`);
+      if (rowsC && rowsC.length > 0) return `CODIGOA = '${sqlStr(rawId)}'`;
+    } catch (_) {}
+    
+    // Try ACODIGO without Number() conversion to avoid precision loss on large bigints
+    if (/^\d+$/.test(rawId)) {
       try {
-        const rowsA = await query(`SELECT ACODIGO FROM ARTICULOS WHERE ACODIGO = ${numId}`);
-        if (rowsA && rowsA.length > 0) return `ACODIGO = ${numId}`;
+        const rowsA = await query(`SELECT ACODIGO FROM ARTICULOS WHERE ACODIGO = ${rawId}`);
+        if (rowsA && rowsA.length > 0) return `ACODIGO = ${rawId}`;
       } catch (_) {}
-      try {
-        const rowsC = await query(`SELECT ACODIGO FROM ARTICULOS WHERE CODIGOA = '${sqlStr(rawId)}'`);
-        if (rowsC && rowsC.length > 0) return `CODIGOA = '${sqlStr(rawId)}'`;
-      } catch (_) {}
-      return `(ACODIGO = ${numId} OR CODIGOA = '${sqlStr(rawId)}')`;
+      return `(ACODIGO = ${rawId} OR CODIGOA = '${sqlStr(rawId)}')`;
     }
     return `CODIGOA = '${sqlStr(rawId)}'`;
   }

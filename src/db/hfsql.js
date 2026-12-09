@@ -157,10 +157,13 @@ async function queryAcrossCajas(sqlText, params = [], cajaFilter = '') {
 
 // Ejecuta una consulta de ESCRITURA (INSERT/UPDATE/DELETE) en la BD principal y en todas las cajas
 async function executeWriteAcrossCajas(sqlText, params = []) {
-  const mainRes = await query(sqlText, params).catch(e => {
+  let mainRes;
+  try {
+    mainRes = await query(sqlText, params);
+  } catch (e) {
     console.error('[HFSQL] Error en escritura BD principal:', e.message);
-    return null;
-  });
+    throw e;
+  }
   const cajas = getCajasOdbcForEmpresa();
   if (cajas && cajas.length > 0) {
     const { addPendingOperation } = require('./cajasQueue');

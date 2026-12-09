@@ -1488,6 +1488,13 @@
         <span class="nav-item-label">Utilidades y Ganancias</span>
       </a>
 
+      <a href="javascript:void(0)" class="nav-item" id="navItemVoice" onclick="mostrarVoice()">
+        <span class="nav-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>
+        </span>
+        <span class="nav-item-label">Asistente de Voz</span>
+      </a>
+
       <div class="nav-section-label">Ajustes</div>
 
       <a href="javascript:void(0)" class="nav-item" id="navItemConfig" onclick="mostrarConfig()">        <span class="nav-item-icon">
@@ -1496,6 +1503,15 @@
           </svg>
         </span>
         <span class="nav-item-label">Configurar ODBC</span>
+      </a>
+
+      <a href="javascript:void(0)" class="nav-item" id="navItemColaPendientes" onclick="mostrarColaPendientes()">
+        <span class="nav-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+        </span>
+        <span class="nav-item-label">Actualizaciones Pendientes</span>
       </a>
     </nav>
 
@@ -3244,6 +3260,46 @@
       <!-- ==========================================
            SECCIÓN: CONFIGURACIÓN ODBC
            ========================================== -->
+      <!-- ==========================================
+           SECCIÓN: ACTUALIZACIONES PENDIENTES (COLA MULTICAJA)
+           ========================================== -->
+      <section id="colaPendientesCard" class="card hidden">
+        <div class="view-nav-bar">
+          <div class="view-nav-buttons">
+            <button type="button" class="btn-nav-action" onclick="volverAtras()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+              <span>Atrás</span>
+            </button>
+            <button type="button" class="btn-nav-action" onclick="mostrarInicio()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              <span>Menú Principal</span>
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px">
+          <div>
+            <h2 style="margin:0; font-size:22px; color:#0f172a">🔄 Actualizaciones Pendientes</h2>
+            <p style="font-size:14px;color:#64748b;margin:4px 0 0">Operaciones en cola esperando que las cajas se conecten.</p>
+          </div>
+          <button type="button" class="btn btn-primary" onclick="forzarProcesarCola()">
+            ⚡ Forzar Sincronización Ahora
+          </button>
+        </div>
+
+        <div id="colaPendientesVacia" class="hidden" style="text-align:center;padding:40px 20px;background:#f8fafc;border-radius:12px;border:2px dashed #e2e8f0">
+          <div style="font-size:48px;margin-bottom:16px">✅</div>
+          <h3 style="margin:0;color:#0f172a">¡Todo sincronizado!</h3>
+          <p style="color:#64748b;margin:8px 0 0">No hay operaciones pendientes en la cola multicaja.</p>
+        </div>
+
+        <div id="colaPendientesLista" class="hidden">
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:16px" id="colaPendientesContainer">
+            <!-- Las tarjetas de pendientes se insertan aquí -->
+          </div>
+        </div>
+      </section>
+
       <section id="configCard" class="card hidden">
         <div class="view-nav-bar">
           <div class="view-nav-buttons">
@@ -3537,6 +3593,104 @@
             <tbody id="audTableBody"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- ==========================================
+           SECCIÓN: ASISTENTE DE VOZ
+           ========================================== -->
+      <section id="voiceCard" class="card hidden">
+        <div class="view-nav-bar">
+          <div class="view-nav-buttons">
+            <button type="button" class="btn-nav-action" onclick="mostrarInicio()">← Atrás</button>
+            <button type="button" class="btn-nav-action" onclick="mostrarInicio()">🏠 Menú Principal</button>
+          </div>
+        </div>
+        <h2 style="margin:12px 0 4px; font-size:1.3rem; color:#0f62fe">🎤 Asistente de Voz</h2>
+        <p style="margin:0 0 16px; color:#64748b; font-size:13px">Controla el sistema con comandos de voz. Consultas seguras (lectura) y operaciones con confirmación (escritura multi-cajas).</p>
+
+        <!-- Estado del asistente -->
+        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:16px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px">
+          <div style="display:flex; align-items:center; gap:8px">
+            <span id="voiceStatusDot" style="width:10px;height:10px;border-radius:50%;background:#94a3b8"></span>
+            <span id="voiceStatusText" style="font-weight:600;color:#64748b">Desconectado</span>
+          </div>
+          <select id="voiceLang" style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px">
+            <option value="es-CO">Español (Colombia)</option>
+            <option value="es-ES">Español (España)</option>
+            <option value="es-MX">Español (México)</option>
+          </select>
+          <button id="btnVoiceStart" class="btn btn-primary" onclick="iniciarVoz()" style="min-width:120px">
+            <span id="voiceBtnIcon">🎤</span> <span id="voiceBtnText">Iniciar</span>
+          </button>
+          <button id="btnVoiceStop" class="btn btn-danger hidden" onclick="detenerVoz()" style="min-width:120px">
+            ⏹ Detener
+          </button>
+          <button class="btn btn-secondary btn-sm" onclick="limpiarHistorialVoz()">🗑 Limpiar historial</button>
+        </div>
+
+        <!-- Historial de comandos -->
+        <div style="margin-bottom:16px">
+          <h3 style="margin:0 0 10px; font-size:1rem; color:#0f172a">📜 Historial de Comandos</h3>
+          <div id="voiceHistory" style="max-height:300px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:8px; background:#fff">
+            <div style="padding:20px; text-align:center; color:#94a3b8; font-size:13px">Sin comandos aún. Presiona "Iniciar" y habla.</div>
+          </div>
+        </div>
+
+        <!-- Panel de confirmación para WRITE operations -->
+        <div id="voiceConfirmPanel" class="hidden" style="border:2px solid #f59e0b; border-radius:10px; padding:16px; background:#fffbeb; margin-bottom:16px; box-shadow:0 4px 12px rgba(245,158,11,0.15)">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px">
+            <h3 style="margin:0; color:#b45309; display:flex; align-items:center; gap:8px">⚠️ Confirmar Operación de Escritura</h3>
+            <span id="voiceConfirmDanger" class="pill pill-danger hidden">ALTO RIESGO</span>
+          </div>
+          <p id="voiceConfirmPreview" style="margin:0 0 12px; font-size:14px; font-weight:500; color:#1e293b"></p>
+
+          <div style="margin-bottom:12px; padding:10px; background:#fff; border:1px solid #fde68a; border-radius:6px">
+            <div style="font-size:12px; font-weight:700; color:#92400e; margin-bottom:6px">Cajas afectadas (<span id="voiceConfirmCajasCount">0</span>):</div>
+            <ul id="voiceConfirmCajasList" style="margin:0; padding-left:20px; font-size:13px; color:#374155"></ul>
+          </div>
+
+          <div style="display:flex; gap:10px; justify-content:flex-end">
+            <button type="button" class="btn btn-secondary" onclick="cerrarConfirmacionVoz()">Cancelar</button>
+            <button type="button" id="btnVoiceConfirmExecute" class="btn btn-danger" onclick="ejecutarComandoVozConfirmado()">
+              <span id="voiceConfirmExecuteText">Sí, Ejecutar en Todas las Cajas</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Ayuda / Comandos disponibles -->
+        <details style="margin-top:16px">
+          <summary style="cursor:pointer; font-weight:600; color:#0f62fe; padding:8px 0">📖 Ver comandos de voz disponibles</summary>
+          <div style="margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px">
+            <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:12px">
+              <h4 style="margin:0 0 8px; color:#0369a1; font-size:13px">🔵 CONSULTAS (Solo Lectura - Seguras)</h4>
+              <ul style="margin:0; padding-left:18px; font-size:12px; color:#0f172a; line-height:1.8">
+                <li>"¿Cuánto vendimos hoy?" / "ventas de ayer"</li>
+                <li>"Stock de papa pastusa" / "existencia de panela"</li>
+                <li>"Cliente Juan Pérez" / "buscar cliente María"</li>
+                <li>"Factura 12345" / "detalle factura AYF001"</li>
+                <li>"Ventas por ubicación" / "cuánto se vendió en BEBIDAS"</li>
+                <li>"Gastos de hoy" / "gastos de ayer"</li>
+                <li>"Estado de caja" / "resumen caja"</li>
+                <li>"Reporte IVA de octubre" / "IVA del mes"</li>
+                <li>"Artículos con stock bajo" / "agotados"</li>
+                <li>"Clientes que deben" / "cartera vencida"</li>
+              </ul>
+            </div>
+            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px">
+              <h4 style="margin:0 0 8px; color:#b45309; font-size:13px">🔴 COMANDOS (Escritura - Requieren Confirmación)</h4>
+              <ul style="margin:0; padding-left:18px; font-size:12px; color:#1e293b; line-height:1.8">
+                <li>"Cambiar precio papa pastusa a 3000"</li>
+                <li>"Crear gasto 50000 combustible"</li>
+                <li>"Cambiar forma de pago factura AYF341 a Nequi"</li>
+                <li>"Registrar abono cliente Juan 200000"</li>
+                <li>"Crear artículo código 999 nombre Test precio 5000 costo 3000"</li>
+                <li>"Anular factura 12345" <strong>(ALTO RIESGO)</strong></li>
+                <li>"Cambiar ubicación producto panela a BEBIDAS"</li>
+              </ul>
+              <p style="margin:8px 0 0; font-size:11px; color:#92400e">⚠️ Los comandos de escritura se aplican en TODAS las cajas (Principal + cajas registradas). Cajas offline se encolan para sync automático.</p>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- ==========================================

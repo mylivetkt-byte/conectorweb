@@ -27,6 +27,7 @@ const dashboardRoutes = require('./routes/dashboard');
 const utilidadesRoutes = require('./routes/utilidades');
 const ubicacionesRoutes = require('./routes/ubicaciones');
 const chatRoutes = require('./routes/chat');
+const voiceRoutes = require('./routes/voice');
 const authMiddleware = require('./middleware/auth');
 
 const app = express();
@@ -121,6 +122,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/utilidades', utilidadesRoutes);
 app.use('/api/ubicaciones', ubicacionesRoutes);
 app.use('/api', chatRoutes);
+app.use('/api', voiceRoutes);
 
 // Manejo de errores
 app.use((err, req, res, next) => {

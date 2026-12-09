@@ -101,10 +101,12 @@ const MAPA_VISTAS = {
   cierre: 'cierreCard',
   tablas: 'appCard',
   config: 'configCard',
+  colaPendientes: 'colaPendientesCard',
   cartera: 'carteraCard',
   facturas: 'facturasCard',
   comprasProveedor: 'comprasProveedorCard',
-  auditoria: 'auditoriaCard'
+  auditoria: 'auditoriaCard',
+  voice: 'voiceCard'
 };
 
 const MAPA_NAV = {
@@ -122,10 +124,12 @@ const MAPA_NAV = {
   cierre: 'navItemCierre',
   tablas: 'navItemTablas',
   config: 'navItemConfig',
+  colaPendientes: 'navItemColaPendientes',
   cartera: 'navItemCartera',
   facturas: 'navItemFacturas',
   comprasProveedor: 'navItemComprasProveedor',
-  auditoria: 'navItemAuditoria'
+  auditoria: 'navItemAuditoria',
+  voice: 'navItemVoice'
 };
 
 function togglePasswordVisibility() {
@@ -215,10 +219,12 @@ function irAVista(vista, addToHistory = false) {
     case 'cierre': mostrarCierre(addToHistory); break;
     case 'tablas': mostrarTablas(addToHistory); break;
     case 'config': mostrarConfig(addToHistory); break;
+    case 'colaPendientes': mostrarColaPendientes(addToHistory); break;
     case 'cartera': mostrarCartera(addToHistory); break;
     case 'facturas': mostrarFacturas(addToHistory); break;
     case 'comprasProveedor': mostrarComprasProveedor(addToHistory); break;
     case 'auditoria': mostrarAuditoria(addToHistory); break;
+    case 'voice': mostrarVoice(addToHistory); break;
     default: mostrarInicio(addToHistory);
   }
 }
@@ -981,6 +987,7 @@ function renderTablaUtilidades() {
 // ==========================================
 let articulosCache = [];
 let articulosAuxCargados = false;
+let guardandoArticulo = false;
 let artEditandoId = null;
 
 async function mostrarArticulos(addToHistory = true) {
@@ -1119,6 +1126,8 @@ async function abrirModalNuevoArticulo() {
   togglePromocionCampos();
   document.getElementById('modalArticulo').classList.remove('hidden');
   await generarSiguienteCodigo();
+  // Poner "null" visible en el campo BARRAS por defecto
+  document.getElementById('artBARRAS').value = 'null';
 }
 
 async function abrirModalEditarArticulo(a) {
@@ -1214,7 +1223,8 @@ function calcularUtilidad() {
 
 async function guardarArticulo() {
   const btn = document.getElementById('btnGuardarArticulo');
-  if (btn && btn.disabled) return;
+  if (guardandoArticulo) return;
+  guardandoArticulo = true;
   if (btn) {
     btn.disabled = true;
     btn.textContent = 'Guardando...';
@@ -1257,6 +1267,7 @@ async function guardarArticulo() {
   } catch (err) {
     showMsg('Error guardando artículo: ' + err.message);
   } finally {
+    guardandoArticulo = false;
     if (btn) {
       btn.disabled = false;
       btn.textContent = '✔ Guardar';
@@ -2854,9 +2865,51 @@ function guardarEdicion() {
   cerrarEdicion();
 }
 
-// ==========================================
-// CARTERA / CRÉDITOS Y ABONOS
-// ==========================================
+async function mostrarColaPendientes(addToHistory = true) {
+  cambiarVista('colaPendientes', addToHistory);
+  await cargarColaPendientes();
+}
+
+async function cargarColaPendientes() {
+  try {
+    const res = await api('/config/cola-pendientes');
+    const container = document.getElementById('colaPendientesContainer');
+    const vacia = document.getElementById('colaPendientesVacia');
+    const lista = document.getElementById('colaPendientesLista');
+
+    if (res.total === 0) {
+      vacia.classList.remove('hidden');
+      lista.classList.add('hidden');
+    } else {
+      vacia.classList.add('hidden');
+      lista.classList.remove('hidden');
+
+      // Intentar obtener el detalle completo si el API lo permite,
+      // si solo tenemos resumen, mostramos lo que haya
+      if (res.porCaja) {
+        container.innerHTML = Object.entries(res.porCaja).map(([caja, count]) => `
+          <div style="background:#fff;padding:16px;border-radius:10px;border:1px solid #e2e8f0;box-shadow:0 1px 3px rgba(0,0,0,0.05)">
+            <div style="font-size:16px;font-weight:700;color:#0f172a;margin-bottom:8px">Caja: ${escHtml(caja)}</div>
+            <div style="font-size:24px;font-weight:800;color:#dc2626">${count}</div>
+            <div style="font-size:13px;color:#64748b">operaciones pendientes</div>
+          </div>
+        `).join('');
+      }
+    }
+  } catch (err) {
+    showMsg('Error cargando cola: ' + err.message);
+  }
+}
+
+async function forzarProcesarCola() {
+  try {
+    const res = await api('/config/procesar-cola', { method: 'POST' });
+    showMsg('Cola procesada: ' + res.message);
+    await cargarColaPendientes();
+  } catch (err) {
+    showMsg('Error procesando cola: ' + err.message);
+  }
+}
 let carteraModo = 'clientes';
 let carteraCliTabActual = 'facturas';
 let carteraCliCache = null;
@@ -3468,6 +3521,341 @@ async function enviarMensajeChat() {
   } finally {
     if (sendBtn) sendBtn.disabled = false;
     input.focus();
+  }
+}
+
+// ==========================================
+// ASISTENTE DE VOZ
+// ==========================================
+let _voiceRecognition = null;
+let _voiceListening = false;
+let _voiceCommandId = null;
+
+function hablar(texto) {
+  if (!('speechSynthesis' in window)) return;
+  const utterance = new SpeechSynthesisUtterance(texto);
+  utterance.lang = document.getElementById('voiceLang')?.value || 'es-CO';
+  utterance.rate = 1.0;
+  utterance.pitch = 1.0;
+  window.speechSynthesis.speak(utterance);
+}
+
+function actualizarEstadoVoz(estado) {
+  const dot = document.getElementById('voiceStatusDot');
+  const text = document.getElementById('voiceStatusText');
+  const btnStart = document.getElementById('btnVoiceStart');
+  const btnStop = document.getElementById('btnVoiceStop');
+  const icon = document.getElementById('voiceBtnIcon');
+  const btnText = document.getElementById('voiceBtnText');
+
+  switch (estado) {
+    case 'listening':
+      if (dot) { dot.style.background = '#059669'; dot.style.boxShadow = '0 0 8px #059669'; }
+      if (text) { text.textContent = 'Escuchando...'; text.style.color = '#059669'; }
+      if (btnStart) btnStart.classList.add('hidden');
+      if (btnStop) btnStop.classList.remove('hidden');
+      break;
+    case 'processing':
+      if (dot) { dot.style.background = '#f59e0b'; dot.style.boxShadow = '0 0 8px #f59e0b'; }
+      if (text) { text.textContent = 'Procesando...'; text.style.color = '#f59e0b'; }
+      break;
+    case 'error':
+      if (dot) { dot.style.background = '#dc2626'; dot.style.boxShadow = 'none'; }
+      if (text) { text.textContent = 'Error'; text.style.color = '#dc2626'; }
+      if (btnStart) btnStart.classList.remove('hidden');
+      if (btnStop) btnStop.classList.add('hidden');
+      if (icon) icon.textContent = '🎤';
+      if (btnText) btnText.textContent = 'Iniciar';
+      break;
+    default: // 'idle' or 'disconnected'
+      if (dot) { dot.style.background = '#94a3b8'; dot.style.boxShadow = 'none'; }
+      if (text) { text.textContent = 'Desconectado'; text.style.color = '#64748b'; }
+      if (btnStart) btnStart.classList.remove('hidden');
+      if (btnStop) btnStop.classList.add('hidden');
+      if (icon) icon.textContent = '🎤';
+      if (btnText) btnText.textContent = 'Iniciar';
+  }
+}
+
+function agregarHistorialVoz(texto, tipo, respuesta = '') {
+  const historyEl = document.getElementById('voiceHistory');
+  if (!historyEl) return;
+
+  const item = document.createElement('div');
+  item.style.cssText = 'padding:10px 12px; border-bottom:1px solid #f1f5f9; display:flex; flex-direction:column; gap:4px';
+
+  const badgeClass = tipo === 'read' ? 'background:#dbeafe;color:#1e40af' :
+                     tipo === 'write' ? 'background:#fef3c7;color:#92400e' :
+                     'background:#fecaca;color:#991b1b';
+
+  item.innerHTML = `
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+      <span style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; ${badgeClass}">
+        ${tipo === 'read' ? '🔵 CONSULTA' : tipo === 'write' ? '🔴 COMANDO' : '⚠️ ERROR'}
+      </span>
+      <span style="font-size:12px; color:#64748b">${new Date().toLocaleTimeString()}</span>
+    </div>
+    <div style="font-size:13px; color:#0f172a; font-family:monospace; white-space:pre-wrap">${escHtml(texto)}</div>
+    ${respuesta ? `<div style="font-size:12px; color:#059669; margin-top:2px">${escHtml(respuesta)}</div>` : ''}
+  `;
+
+  if (historyEl.firstChild && historyEl.firstChild.textContent.includes('Sin comandos')) {
+    historyEl.innerHTML = '';
+  }
+  historyEl.insertBefore(item, historyEl.firstChild);
+
+  // Limitar a 50 items
+  while (historyEl.children.length > 50) historyEl.removeChild(historyEl.lastChild);
+}
+
+function limpiarHistorialVoz() {
+  const historyEl = document.getElementById('voiceHistory');
+  if (historyEl) {
+    historyEl.innerHTML = '<div style="padding:20px; text-align:center; color:#94a3b8; font-size:13px">Sin comandos aún. Presiona "Iniciar" y habla.</div>';
+  }
+}
+
+function mostrarConfirmacionVoz(data) {
+  const panel = document.getElementById('voiceConfirmPanel');
+  const dangerBadge = document.getElementById('voiceConfirmDanger');
+  const preview = document.getElementById('voiceConfirmPreview');
+  const cajasCount = document.getElementById('voiceConfirmCajasCount');
+  const cajasList = document.getElementById('voiceConfirmCajasList');
+  const btnExecute = document.getElementById('btnVoiceConfirmExecute');
+  const btnText = document.getElementById('voiceConfirmExecuteText');
+
+  if (!panel) return;
+
+  _voiceCommandId = data.commandId;
+
+  // Mostrar/ocultar badge de alto riesgo
+  if (dangerBadge) {
+    dangerBadge.classList.toggle('hidden', data.dangerLevel !== 'HIGH');
+  }
+
+  // Preview
+  if (preview) preview.textContent = data.preview;
+
+  // Cajas afectadas
+  const cajas = data.affectedCajas || [];
+  if (cajasCount) cajasCount.textContent = cajas.length;
+  if (cajasList) {
+    cajasList.innerHTML = cajas.map(c => `<li>${escHtml(c)}</li>`).join('');
+  }
+
+  // Texto del botón según riesgo
+  if (btnText) {
+    btnText.textContent = data.dangerLevel === 'HIGH'
+      ? '⚠️ SÍ, ANULAR EN TODAS LAS CAJAS'
+      : 'Sí, Ejecutar en Todas las Cajas';
+  }
+  if (btnExecute) {
+    btnExecute.className = 'btn ' + (data.dangerLevel === 'HIGH' ? 'btn-danger' : 'btn-primary');
+  }
+
+  panel.classList.remove('hidden');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function cerrarConfirmacionVoz() {
+  const panel = document.getElementById('voiceConfirmPanel');
+  if (panel) panel.classList.add('hidden');
+  _voiceCommandId = null;
+}
+
+async function ejecutarComandoVozConfirmado() {
+  if (!_voiceCommandId) return;
+
+  const panel = document.getElementById('voiceConfirmPanel');
+  const btnExecute = document.getElementById('btnVoiceConfirmExecute');
+
+  if (btnExecute) {
+    btnExecute.disabled = true;
+    btnExecute.textContent = 'Ejecutando...';
+  }
+
+  try {
+    const res = await api('/voice/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ commandId: _voiceCommandId, confirmed: true })
+    });
+
+    if (res.success) {
+      agregarHistorialVoz(
+        `EJECUTADO: ${res.spoken || 'Operación completada'}`,
+        'write',
+        `✅ ${res.synced?.length || 0 + 1} cajas sincronizadas${res.pending?.length ? `, ${res.pending.length} pendientes` : ''}`
+      );
+      hablar(res.spoken || 'Operación completada exitosamente');
+    } else {
+      agregarHistorialVoz(`ERROR: ${res.error || 'Error desconocido'}`, 'error');
+      hablar('Hubo un error al ejecutar el comando');
+    }
+  } catch (err) {
+    agregarHistorialVoz(`ERROR: ${err.message}`, 'error');
+    hablar('Error de conexión al ejecutar');
+  } finally {
+    cerrarConfirmacionVoz();
+    if (btnExecute) {
+      btnExecute.disabled = false;
+      btnExecute.textContent = 'Sí, Ejecutar en Todas las Cajas';
+    }
+    actualizarEstadoVoz('idle');
+  }
+}
+
+async function procesarComandoVoz(texto) {
+  if (!texto || !texto.trim()) return;
+
+  const textoLimpio = texto.trim();
+  agregarHistorialVoz(textoLimpio, 'read', '⏳ Procesando...');
+
+  actualizarEstadoVoz('processing');
+
+  try {
+    // Primero intentar como READ (query)
+    const resQuery = await api('/voice/query', {
+      method: 'POST',
+      body: JSON.stringify({ text: textoLimpio }),
+      silent: true
+    });
+
+    if (resQuery.type === 'query' && resQuery.data) {
+      // Es una consulta de lectura
+      agregarHistorialVoz(textoLimpio, 'read', resQuery.spoken || 'Consulta completada');
+      if (resQuery.spoken) hablar(resQuery.spoken);
+      actualizarEstadoVoz('idle');
+      return;
+    }
+
+    if (resQuery.type === 'unknown') {
+      // No se entendió, intentar como comando WRITE
+      const resCmd = await api('/voice/command', {
+        method: 'POST',
+        body: JSON.stringify({ text: textoLimpio }),
+        silent: true
+      });
+
+      if (resCmd.type === 'command') {
+        // Es un comando de escritura - mostrar confirmación
+        agregarHistorialVoz(textoLimpio, 'write', `⏳ Esperando confirmación... ${resCmd.spoken || ''}`);
+        if (resCmd.spoken) hablar(resCmd.spoken);
+        mostrarConfirmacionVoz(resCmd);
+        actualizarEstadoVoz('idle');
+        return;
+      }
+
+      if (resCmd.type === 'validation_error') {
+        agregarHistorialVoz(textoLimpio, 'error', `❌ ${resCmd.error}`);
+        if (resCmd.spoken) hablar(resCmd.spoken);
+        actualizarEstadoVoz('idle');
+        return;
+      }
+
+      if (resCmd.type === 'unknown') {
+        agregarHistorialVoz(textoLimpio, 'error', '❓ No entendí el comando. Intenta otra forma.');
+        hablar('No entendí el comando. Intenta otra forma.');
+        actualizarEstadoVoz('idle');
+        return;
+      }
+    }
+
+    // Error o tipo inesperado
+    agregarHistorialVoz(textoLimpio, 'error', `❌ ${resQuery.error || 'Error inesperado'}`);
+    actualizarEstadoVoz('idle');
+
+  } catch (err) {
+    console.error('[Voice] Error:', err);
+    agregarHistorialVoz(textoLimpio, 'error', `❌ ${err.message}`);
+    hablar('Error de conexión con el servidor');
+    actualizarEstadoVoz('error');
+  }
+}
+
+function iniciarVoz() {
+  if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+    showMsg('Tu navegador no soporta reconocimiento de voz. Usa Chrome o Edge.', 'error');
+    return;
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  _voiceRecognition = new SpeechRecognition();
+
+  const lang = document.getElementById('voiceLang')?.value || 'es-CO';
+  _voiceRecognition.lang = lang;
+  _voiceRecognition.continuous = false;
+  _voiceRecognition.interimResults = true;
+  _voiceRecognition.maxAlternatives = 1;
+
+  _voiceRecognition.onstart = () => {
+    _voiceListening = true;
+    actualizarEstadoVoz('listening');
+  };
+
+  _voiceRecognition.onresult = (event) => {
+    const last = event.results.length - 1;
+    const transcript = event.results[last][0].transcript;
+
+    if (event.results[last].isFinal) {
+      _voiceRecognition.stop();
+      procesarComandoVoz(transcript);
+    }
+  };
+
+  _voiceRecognition.onerror = (event) => {
+    console.error('[Voice] Recognition error:', event.error);
+    _voiceListening = false;
+    if (event.error === 'no-speech') {
+      actualizarEstadoVoz('idle');
+      hablar('No se detectó voz. Intenta de nuevo.');
+    } else if (event.error === 'not-allowed') {
+      actualizarEstadoVoz('error');
+      showMsg('Permiso de micrófono denegado. Actívalo en la configuración del navegador.', 'error');
+    } else {
+      actualizarEstadoVoz('error');
+    }
+  };
+
+  _voiceRecognition.onend = () => {
+    if (_voiceListening) {
+      // Si terminó sin resultado final, volver a idle
+      _voiceListening = false;
+      actualizarEstadoVoz('idle');
+    }
+  };
+
+  try {
+    _voiceRecognition.start();
+  } catch (err) {
+    console.error('[Voice] Start error:', err);
+    actualizarEstadoVoz('error');
+  }
+}
+
+function detenerVoz() {
+  if (_voiceRecognition) {
+    _voiceRecognition.stop();
+    _voiceListening = false;
+  }
+  actualizarEstadoVoz('idle');
+}
+
+function mostrarVoice(addToHistory = true) {
+  cambiarVista('voice', addToHistory);
+
+  // Verificar soporte de SpeechRecognition
+  const hasSupport = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+  const statusText = document.getElementById('voiceStatusText');
+  const statusDot = document.getElementById('voiceStatusDot');
+  const btnStart = document.getElementById('btnVoiceStart');
+
+  if (!hasSupport) {
+    if (statusText) { statusText.textContent = 'No soportado'; statusText.style.color = '#dc2626'; }
+    if (statusDot) { statusDot.style.background = '#dc2626'; }
+    if (btnStart) { btnStart.disabled = true; btnStart.title = 'Tu navegador no soporta SpeechRecognition'; }
+    showMsg('Tu navegador no soporta reconocimiento de voz. Usa Chrome, Edge o Safari.', 'error');
+  } else {
+    actualizarEstadoVoz('idle');
   }
 }
 
