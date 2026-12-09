@@ -1,5 +1,5 @@
 const express = require('express');
-const { query, queryWithOdbc, getCajasOdbcForEmpresa, resolveConnectionString, getCurrentEmpresaId, executeWriteAcrossCajas, normOdbc } = require('../db/hfsql');
+const { query, queryWithOdbc, getCajasOdbcForEmpresa, executeWriteAcrossCajas } = require('../db/hfsql');
 const router = express.Router();
 
 function sqlStr(v) {
@@ -219,29 +219,9 @@ router.post('/', async (req, res) => {
     // INSERT simple: la verificación de duplicado ya se hizo arriba.
     // HFSQL no soporta INSERT...SELECT con WHERE sin FROM, así que usamos INSERT...VALUES.
     const sql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
-    const result = await query(sql);
-
-    // Replicar en cajas separadas usando INSERT condicional (evita race conditions)
-    const cajas = getCajasOdbcForEmpresa();
-    if (cajas && cajas.length > 0) {
-      const mainNorm = normOdbc(resolveConnectionString(getCurrentEmpresaId()));
-      const vistos = new Set(mainNorm ? [mainNorm] : []);
-      const unicas = [];
-      for (const c of cajas) {
-        const k = normOdbc(c.odbc);
-        if (!k || vistos.has(k)) continue;
-        vistos.add(k);
-        unicas.push(c);
-      }
-      const insertSql = `INSERT INTO ARTICULOS (${insertCols.join(', ')}) VALUES (${insertVals.join(', ')})`;
-      await Promise.all(unicas.map(async (c) => {
-        try {
-          await queryWithOdbc(c.odbc, insertSql);
-        } catch (e) {
-          console.error(`[articulos] Error replicando creación en caja ${c.nombre}:`, e.message);
-        }
-      }));
-    }
+    // Usar función centralizada que evita duplicados si main ODBC == caja ODBC
+    // y maneja cola de pendientes automáticamente
+    const result = await executeWriteAcrossCajas(sql, []);
 
     // Obtener el registro recién creado
     const created = await query(`SELECT * FROM ARTICULOS WHERE CODIGOA = '${sqlStr(codigo)}'`);
